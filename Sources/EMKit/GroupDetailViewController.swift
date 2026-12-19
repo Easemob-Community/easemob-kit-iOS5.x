@@ -1,11 +1,14 @@
 import UIKit
 
-/// The "group detail" page that hosts the member button, emitting groupMember.tap on tap.
+/// The "group detail" page that hosts the member button.
+/// On tap, emits groupMember.tap intent; if unhandled, runs contact.add flow.
+/// Creates an EmFlowSession and UIKitNavAdapter and hands them to EmFlowRunner.
 public final class GroupDetailViewController: UIViewController {
     public let groupId: String
     public let userId: String
     private let kit: Kit
-    /// Injected nav controller — used instead of self.navigationController for test reliability.
+
+    /// Injected nav for test environments where self.navigationController may be nil.
     private weak var injectedNav: UINavigationController?
 
     public private(set) lazy var memberButton: UIButton = {
@@ -23,7 +26,7 @@ public final class GroupDetailViewController: UIViewController {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Call this after embedding in a UINavigationController.
+    /// Provide the nav controller for test environments.
     public func setNavigationController(_ nav: UINavigationController) {
         injectedNav = nav
     }
@@ -32,7 +35,6 @@ public final class GroupDetailViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
         title = "群详情"
-
         memberButton.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(memberButton)
         NSLayoutConstraint.activate([
@@ -55,19 +57,22 @@ public final class GroupDetailViewController: UIViewController {
     @MainActor
     private func runContactAddFlow(payload: GroupMemberPayload) async {
         guard let nav = injectedNav ?? navigationController else { return }
-        let ctx = FlowContext()
-        ctx.data["userId"] = payload.userId
-        ctx.data["groupId"] = payload.groupId
 
-        let entryCount = nav.viewControllers.count
+        // Create typed session in kit's session table.
+        let data = ContactAddData(groupId: payload.groupId, userId: payload.userId)
+        let session = kit.createSession(flowName: contactAddFlowName, data: data)
+        let ctx = FlowContext(session: session)
 
-        let flow = kit.flows[contactAddFlowName]
-        let runner = FlowRunner(flow: flow, nav: nav, ctx: ctx)
+        // Navigation adapter: all UIKit nav API lives here.
+        let adapter = UIKitNavAdapter(nav: nav)
+
+        let runner = EmFlowRunner(
+            flow: kit.flows[contactAddFlowName],
+            adapter: adapter,
+            ctx: ctx,
+            kit: kit
+        )
+        // Runner handles pop-to-entry, session removal, and flow event emission.
         await runner.run()
-
-        // Pop any VCs pushed by the flow back to group detail
-        if nav.viewControllers.count > entryCount {
-            nav.popToViewController(nav.viewControllers[entryCount - 1], animated: false)
-        }
     }
 }

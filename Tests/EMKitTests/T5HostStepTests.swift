@@ -2,11 +2,11 @@ import XCTest
 import UIKit
 @testable import EMKit
 
-// MARK: - T5: Host page replaces requestCompose step via presentForResult
+// MARK: - Host page used in T5
 
-final class HostComposeVC: UIViewController {
-    var handle: PresentationHandle<String>?
-
+/// Extends KitBaseViewController<String> so the standard adapter push/back mechanism applies.
+/// Host calls complete("from host") to signal ok; system back signals .back as usual.
+final class HostComposeVC: KitBaseViewController<String> {
     private(set) lazy var doneButton: UIButton = {
         let b = UIButton(type: .system)
         b.setTitle("Host Done", for: .normal)
@@ -26,11 +26,13 @@ final class HostComposeVC: UIViewController {
         doneButton.addTarget(self, action: #selector(didTap), for: .touchUpInside)
     }
 
-    @objc func didTap() { handle?.complete("from host") }
+    @objc func didTap() { complete("from host") }
 
-    /// Test entry point
-    func simulateDone() { handle?.complete("from host") }
+    /// Test entry point.
+    func simulateDone() { complete("from host") }
 }
+
+// MARK: - T5: Host page replaces requestCompose step via HostStep / presentForResult
 
 @MainActor
 final class T5HostStepTests: EMKitTestCase {
@@ -40,16 +42,12 @@ final class T5HostStepTests: EMKitTestCase {
         kit.flows[contactAddFlowName].insertBefore(stepId: "send", step: UserProfileStep())
         kit.flows[contactAddFlowName].insertBefore(stepId: "send", step: RequestComposeStep())
 
+        // Replace requestCompose step with a host-provided KitBaseViewController<String>.
         kit.flows[contactAddFlowName].replace(stepId: "requestCompose", with: HostStep<String>(
             id: "requestCompose",
-            makeVC: {
-                let vc = HostComposeVC()
-                let handle = PresentationHandle<String>()
-                vc.handle = handle
-                return (vc, handle)
-            },
+            makeVC: { HostComposeVC() },
             mapOutput: { value, ctx in
-                ctx.data["reason"] = value
+                ctx.data.reason = value
             }
         ))
     }

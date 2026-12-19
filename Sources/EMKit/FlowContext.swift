@@ -1,9 +1,20 @@
 import Foundation
 
-/// Context passed to operation implementations and flow steps.
-/// data is a free-form dictionary for sharing state between steps.
+/// Context passed to steps and op implementations.
+/// Wraps EmFlowSession so steps access typed data without touching the session directly.
 public final class FlowContext: @unchecked Sendable {
-    public var data: [String: Any] = [:]
+    private let session: EmFlowSession
 
-    public init() {}
+    /// The session ID — the only token pages should hold.
+    public var sessionId: String { session.sessionId }
+
+    /// Typed flow data. Steps read/write this; pages use onDraftChange callbacks, not direct access.
+    public var data: ContactAddData {
+        get { session.data }
+        set { session.data = newValue }
+    }
+
+    init(session: EmFlowSession) {
+        self.session = session
+    }
 }

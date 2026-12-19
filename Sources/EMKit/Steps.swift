@@ -1,133 +1,89 @@
 import UIKit
 
-// MARK: - SendStep (non-UI step: calls contact.sendRequest)
+// MARK: - SendStep (non-UI: calls contact.sendRequest op)
 
-public final class SendStep: FlowStep {
+public final class SendStep: EmFlowStep {
     public let id: String = "send"
     private let kit: Kit
 
-    public init(kit: Kit) {
-        self.kit = kit
-    }
+    public init(kit: Kit) { self.kit = kit }
 
-    @MainActor
-    public func run(ctx: FlowContext, nav: UINavigationController) async -> StepResult<Void> {
-        let userId = ctx.data["userId"] as? String ?? ""
-        let reason = ctx.data["reason"] as? String
-        do {
-            let output = try await kit.run(
-                contactSendRequest,
-                SendRequestInput(userId: userId, reason: reason),
-                ctx: ctx
-            )
-            ctx.data["requestId"] = output.requestId
-            return .ok(())
-        } catch {
-            return .cancel
-        }
+    public func run(ctx: FlowContext, adapter: UIKitNavAdapter) async throws -> StepResult<Void> {
+        let output = try await kit.run(
+            contactSendRequest,
+            SendRequestInput(userId: ctx.data.userId, reason: ctx.data.reason),
+            ctx: ctx
+        )
+        ctx.data.requestId = output.requestId
+        return .ok(())
     }
 }
 
 // MARK: - UserProfileStep
 
-public final class UserProfileStep: FlowStep {
+public final class UserProfileStep: EmFlowStep {
     public let id: String = "userProfile"
-
     public init() {}
 
-    @MainActor
-    public func run(ctx: FlowContext, nav: UINavigationController) async -> StepResult<Void> {
-        let userId = ctx.data["userId"] as? String ?? ""
-        let vc = UserProfileViewController(userId: userId)
-        // Force viewDidLoad so target-actions are wired before any test interaction.
+    public func run(ctx: FlowContext, adapter: UIKitNavAdapter) async throws -> StepResult<Void> {
+        let vc = UserProfileViewController(userId: ctx.data.userId)
         vc.loadViewIfNeeded()
-
-        return await withCheckedContinuation { continuation in
-            var resumed = false
-
-            // "加好友" tapped: mark resumed BEFORE popping so delegate's onPop is a no-op
-            vc.setOnAddFriend {
-                guard !resumed else { return }
-                resumed = true
-                nav.popViewController(animated: false)
-                continuation.resume(returning: .ok(()))
-            }
-
-            // System back (nav bar / swipe): delegate fires onPop after pop completes.
-            // Use Task { @MainActor in } so the resume is a Swift Concurrency task visible
-            // to Task.yield() in waitUntil (DispatchQueue.main.async is not).
-            vc.onPop = {
-                guard !resumed else { return }
-                resumed = true
-                Task { @MainActor in
-                    continuation.resume(returning: .back)
-                }
-            }
-
-            nav.pushViewController(vc, animated: false)
-            // Sync previousStack now: UIKit defers didShow when pushing from a Swift task,
-            // so we must record the new VC immediately to detect subsequent pops correctly.
-            KitNavDelegate.syncAfterPush(on: nav)
+        let result = await adapter.push(vc)
+        switch result {
+        case .ok: return .ok(())
+        case .back: return .back
         }
     }
 }
 
 // MARK: - RequestComposeStep
 
-public final class RequestComposeStep: FlowStep {
+public final class RequestComposeStep: EmFlowStep {
     public let id: String = "requestCompose"
-
     public init() {}
 
-    @MainActor
-    public func run(ctx: FlowContext, nav: UINavigationController) async -> StepResult<Void> {
-        let vc = RequestComposeViewController(initialReason: ctx.data["reason"] as? String)
+    public func run(ctx: FlowContext, adapter: UIKitNavAdapter) async throws -> StepResult<Void> {
+        let vc = RequestComposeViewController(initialReason: ctx.data.reason)
         vc.loadViewIfNeeded()
 
-        return await withCheckedContinuation { continuation in
-            var resumed = false
+        // Inject draft-change callback: saves draft into session data when user backs out.
+        // The VC calls this in willSignalBack() — only on back, not on send.
+        // This avoids the VC touching the session directly (step owns the ctx mapping).
+        vc.onDraftChange = { [weak ctx] draft in
+            ctx?.data.reason = draft.isEmpty ? nil : draft
+        }
 
-            vc.setOnSend { reason in
-                guard !resumed else { return }
-                resumed = true
-                ctx.data["reason"] = reason
-                nav.popViewController(animated: false)
-                continuation.resume(returning: .ok(()))
-            }
-
-            // System back: capture draft synchronously, then resume with .back via Swift task.
-            vc.onPop = {
-                guard !resumed else { return }
-                resumed = true
-                let draft = vc.reasonField.text
-                Task { @MainActor in
-                    if let d = draft, !d.isEmpty {
-                        ctx.data["reason"] = d
-                    }
-                    continuation.resume(returning: .back)
-                }
-            }
-
-            nav.pushViewController(vc, animated: false)
-            KitNavDelegate.syncAfterPush(on: nav)
+        let result = await adapter.push(vc)
+        switch result {
+        case .ok(let reason):
+            // User tapped 发送; write the confirmed reason into session data.
+            ctx.data.reason = reason.isEmpty ? nil : reason
+            return .ok(())
+        case .back:
+            // Draft already saved via onDraftChange → willSignalBack.
+            return .back
         }
     }
 }
 
 // MARK: - HostStep (presentForResult wrapper)
 
-/// Wraps a host-provided VC so a host page can participate in a flow.
-/// mapOutput receives the value and the shared FlowContext so it can write to ctx.data.
-public final class HostStep<T: Sendable>: FlowStep {
+/// Wraps a host-provided KitBaseViewController<T> so a host page can participate in a flow.
+/// The host VC calls complete(value) to signal completion, or the user backs out normally.
+///
+/// Modal support: KitBaseViewController.viewDidDisappear checks isBeingDismissed in addition
+/// to isMovingFromParent, so both push-pop and modal-present-dismiss are handled uniformly.
+public final class HostStep<T: Sendable>: EmFlowStep {
     public let id: String
-    private let makeVC: () -> (UIViewController, PresentationHandle<T>)
+    private let makeVC: () -> KitBaseViewController<T>
     private let mapOutput: (T, FlowContext) -> Void
 
-    /// - makeVC: factory returning (vc, handle). Host calls handle.complete(value) to finish.
-    /// - mapOutput: called with (value, ctx) on completion; write to ctx.data here.
+    /// - makeVC: factory returning a KitBaseViewController<T> subclass.
+    ///   The VC calls complete(value) when the host user is done.
+    /// - mapOutput: called with (value, ctx) when complete fires; write to ctx.data here.
     public init(
         id: String,
-        makeVC: @escaping () -> (UIViewController, PresentationHandle<T>),
+        makeVC: @escaping () -> KitBaseViewController<T>,
         mapOutput: @escaping (T, FlowContext) -> Void
     ) {
         self.id = id
@@ -135,38 +91,16 @@ public final class HostStep<T: Sendable>: FlowStep {
         self.mapOutput = mapOutput
     }
 
-    @MainActor
-    public func run(ctx: FlowContext, nav: UINavigationController) async -> StepResult<Void> {
-        let (vc, handle) = makeVC()
+    public func run(ctx: FlowContext, adapter: UIKitNavAdapter) async throws -> StepResult<Void> {
+        let vc = makeVC()
         vc.loadViewIfNeeded()
-
-        return await withCheckedContinuation { continuation in
-            var resumed = false
-
-            handle.onComplete = { [weak self] value in
-                guard !resumed else { return }
-                resumed = true
-                self?.mapOutput(value, ctx)
-                nav.popViewController(animated: false)
-                continuation.resume(returning: .ok(()))
-            }
-
-            handle.onCancel = {
-                guard !resumed else { return }
-                resumed = true
-                continuation.resume(returning: .cancel)
-            }
-
-            vc.onPop = {
-                guard !resumed else { return }
-                resumed = true
-                Task { @MainActor in
-                    continuation.resume(returning: .back)
-                }
-            }
-
-            nav.pushViewController(vc, animated: false)
-            KitNavDelegate.syncAfterPush(on: nav)
+        let result = await adapter.push(vc)
+        switch result {
+        case .ok(let value):
+            mapOutput(value, ctx)
+            return .ok(())
+        case .back:
+            return .back
         }
     }
 }

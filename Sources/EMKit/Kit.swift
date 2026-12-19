@@ -14,26 +14,71 @@ private final class OpEntry<I: Sendable, O: Sendable>: AnyOpEntry {
     }
 }
 
-// MARK: - Kit (main entry point)
+// MARK: - Kit (global singleton + main entry point)
 
 @MainActor
 public final class Kit {
+
+    /// Global singleton. Tests call Kit.shared.reset() in setUp.
+    public static let shared = Kit()
 
     // op storage
     private var entries: [String: AnyOpEntry] = [:]
 
     // flows
-    public let flows: FlowRegistry
+    public private(set) var flows: FlowRegistry
 
     // intents
-    public let intents: IntentRegistry
+    public private(set) var intents: IntentRegistry
+
+    // session table: sessionId → session
+    private var sessions: [String: EmFlowSession] = [:]
+
+    // flow event listeners
+    private var flowEventListeners: [(FlowEvent) -> Void] = []
 
     public init() {
         flows = FlowRegistry()
         intents = IntentRegistry()
     }
 
-    // MARK: register / override
+    /// Clear all registrations, sessions and listeners. Use in test setUp.
+    public func reset() {
+        entries = [:]
+        flows = FlowRegistry()
+        intents = IntentRegistry()
+        sessions = [:]
+        flowEventListeners = []
+    }
+
+    // MARK: - Session table
+
+    @discardableResult
+    public func createSession(flowName: String, data: ContactAddData) -> EmFlowSession {
+        let session = EmFlowSession(sessionId: UUID().uuidString, flowName: flowName, data: data)
+        sessions[session.sessionId] = session
+        return session
+    }
+
+    public func removeSession(_ sessionId: String) {
+        sessions.removeValue(forKey: sessionId)
+    }
+
+    /// All currently-active flow sessions. Empty after every flow ends.
+    public var activeSessions: [String: EmFlowSession] { sessions }
+
+    // MARK: - Flow events
+
+    /// Register a listener for flow lifecycle events (completed / cancelled / failed).
+    public func onFlowEvent(_ listener: @escaping (FlowEvent) -> Void) {
+        flowEventListeners.append(listener)
+    }
+
+    func emitFlowEvent(_ event: FlowEvent) {
+        for l in flowEventListeners { l(event) }
+    }
+
+    // MARK: - register / override
 
     public func register<I: Sendable, O: Sendable>(
         _ op: Op<I, O>,
@@ -53,7 +98,7 @@ public final class Kit {
         }
     }
 
-    // MARK: intercept
+    // MARK: - intercept
 
     public func intercept<I: Sendable, O: Sendable>(
         _ op: Op<I, O>,
@@ -63,7 +108,7 @@ public final class Kit {
         entry.interceptors.append(fn)
     }
 
-    // MARK: on (listener)
+    // MARK: - on (listener)
 
     public func on<I: Sendable, O: Sendable>(
         _ op: Op<I, O>,
@@ -73,12 +118,12 @@ public final class Kit {
         entry.listeners.append(listener)
     }
 
-    // MARK: run
+    // MARK: - run
 
     public func run<I: Sendable, O: Sendable>(
         _ op: Op<I, O>,
         _ input: I,
-        ctx: FlowContext = FlowContext()
+        ctx: FlowContext
     ) async throws -> O {
         guard let entry = entries[op.name] as? OpEntry<I, O> else {
             throw KitError.notRegistered(op.name)

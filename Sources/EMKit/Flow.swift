@@ -1,42 +1,46 @@
 import UIKit
 
-// MARK: - Step protocol
+// MARK: - EmFlowStep protocol
 
-/// A flow step receives context and a navigation controller, then returns a StepResult<Void>.
-public protocol FlowStep: AnyObject {
+/// A single step in a flow. Receives the shared context and the navigation adapter.
+/// Returns StepResult<Void>: .ok (advance), .back (retreat), or .cancel (abort).
+/// Can throw to signal an unrecoverable error (triggers flow.failed event).
+///
+/// Note: "EmFlow" prefix avoids collision with Flutter's built-in `Flow` widget name.
+/// iOS has no such conflict but we use the same name across all 6 platforms for consistency.
+public protocol EmFlowStep: AnyObject {
     var id: String { get }
-    /// Execute the step. Must be called on MainActor.
     @MainActor
-    func run(ctx: FlowContext, nav: UINavigationController) async -> StepResult<Void>
+    func run(ctx: FlowContext, adapter: UIKitNavAdapter) async throws -> StepResult<Void>
 }
 
-// MARK: - Flow
+// MARK: - EmFlow
 
-/// An ordered list of steps that can be mutated by host.
-public final class Flow: @unchecked Sendable {
-    private var steps: [any FlowStep] = []
+/// An ordered list of steps that the host can mutate before or during a session.
+public final class EmFlow: @unchecked Sendable {
+    private var steps: [any EmFlowStep] = []
     private let lock = NSLock()
 
     public init() {}
 
-    public func append(_ step: any FlowStep) {
+    public func append(_ step: any EmFlowStep) {
         lock.lock(); defer { lock.unlock() }
         steps.append(step)
     }
 
-    public func insertBefore(stepId: String, step: any FlowStep) {
+    public func insertBefore(stepId: String, step: any EmFlowStep) {
         lock.lock(); defer { lock.unlock() }
         guard let idx = steps.firstIndex(where: { $0.id == stepId }) else { return }
         steps.insert(step, at: idx)
     }
 
-    public func insertAfter(stepId: String, step: any FlowStep) {
+    public func insertAfter(stepId: String, step: any EmFlowStep) {
         lock.lock(); defer { lock.unlock() }
         guard let idx = steps.firstIndex(where: { $0.id == stepId }) else { return }
         steps.insert(step, at: idx + 1)
     }
 
-    public func replace(stepId: String, with step: any FlowStep) {
+    public func replace(stepId: String, with step: any EmFlowStep) {
         lock.lock(); defer { lock.unlock() }
         guard let idx = steps.firstIndex(where: { $0.id == stepId }) else { return }
         steps[idx] = step
@@ -47,69 +51,92 @@ public final class Flow: @unchecked Sendable {
         steps.removeAll { $0.id == stepId }
     }
 
-    var currentSteps: [any FlowStep] {
+    var currentSteps: [any EmFlowStep] {
         lock.lock(); defer { lock.unlock() }
         return steps
     }
 }
 
-// MARK: - FlowRunner
+// MARK: - EmFlowRunner
 
-/// Runs flow steps sequentially, handling back/cancel.
+/// Runs steps sequentially, handling back/cancel/error.
+/// On completion, emits a flow event and removes the session from Kit.
+/// On completion (all steps done or cancel/error), calls adapter.popToEntry() to restore nav.
 @MainActor
-public final class FlowRunner {
-    private let flow: Flow
-    private let nav: UINavigationController
+public final class EmFlowRunner {
+    private let flow: EmFlow
+    private let adapter: UIKitNavAdapter
     private let ctx: FlowContext
+    private let kit: Kit
 
-    public init(flow: Flow, nav: UINavigationController, ctx: FlowContext = FlowContext()) {
+    public init(flow: EmFlow, adapter: UIKitNavAdapter, ctx: FlowContext, kit: Kit) {
         self.flow = flow
-        self.nav = nav
+        self.adapter = adapter
         self.ctx = ctx
+        self.kit = kit
     }
 
-    /// Run the flow. Returns when the flow completes or is cancelled.
-    /// stepIndex tracks current position (for back support).
     public func run() async {
         let steps = flow.currentSteps
-        guard !steps.isEmpty else { return }
-        await runFrom(index: 0, steps: steps)
-    }
+        let sessionId = ctx.sessionId
+        let flowName = ctx.data.groupId  // placeholder; we store flowName in session
+        // Retrieve flowName from session via kit
+        let actualFlowName = kit.activeSessions[sessionId]?.flowName ?? ""
 
-    private func runFrom(index: Int, steps: [any FlowStep]) async {
-        var i = index
+        guard !steps.isEmpty else {
+            kit.removeSession(sessionId)
+            kit.emitFlowEvent(.completed(flowName: actualFlowName, sessionId: sessionId))
+            return
+        }
+
+        var i = 0
         while i < steps.count {
             let step = steps[i]
-            let result = await step.run(ctx: ctx, nav: nav)
+            let result: StepResult<Void>
+            do {
+                result = try await step.run(ctx: ctx, adapter: adapter)
+            } catch {
+                kit.removeSession(sessionId)
+                kit.emitFlowEvent(.failed(flowName: actualFlowName, sessionId: sessionId, error: error))
+                adapter.popToEntry()
+                return
+            }
+
             switch result {
             case .ok:
                 i += 1
             case .back:
                 if i == 0 {
-                    // first step back = cancel
+                    kit.removeSession(sessionId)
+                    kit.emitFlowEvent(.cancelled(flowName: actualFlowName, sessionId: sessionId))
+                    adapter.popToEntry()
                     return
                 }
                 i -= 1
-                // Pop the current top (the previous step's VC will re-push on re-run)
-                // The step manages its own VC; just go back
             case .cancel:
+                kit.removeSession(sessionId)
+                kit.emitFlowEvent(.cancelled(flowName: actualFlowName, sessionId: sessionId))
+                adapter.popToEntry()
                 return
             }
         }
-        // All steps done
+
+        kit.removeSession(sessionId)
+        kit.emitFlowEvent(.completed(flowName: actualFlowName, sessionId: sessionId))
+        adapter.popToEntry()
     }
 }
 
 // MARK: - FlowRegistry
 
 public final class FlowRegistry: @unchecked Sendable {
-    private var flows: [String: Flow] = [:]
+    private var flows: [String: EmFlow] = [:]
     private let lock = NSLock()
 
-    public subscript(name: String) -> Flow {
+    public subscript(name: String) -> EmFlow {
         lock.lock(); defer { lock.unlock() }
         if let f = flows[name] { return f }
-        let f = Flow()
+        let f = EmFlow()
         flows[name] = f
         return f
     }

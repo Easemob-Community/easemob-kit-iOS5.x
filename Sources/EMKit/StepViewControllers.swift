@@ -2,9 +2,10 @@ import UIKit
 
 // MARK: - UserProfileViewController (step: userProfile)
 
-public final class UserProfileViewController: UIViewController {
+/// Extends KitBaseViewController<Void>: "加好友" calls complete(()) to signal ok.
+/// Back detection lives in KitBaseViewController.viewDidDisappear — no extra logic needed here.
+public final class UserProfileViewController: KitBaseViewController<Void> {
     public let userId: String
-    private(set) public var onAddFriend: (() -> Void)?
     public private(set) lazy var addFriendButton: UIButton = {
         let b = UIButton(type: .system)
         b.setTitle("加好友", for: .normal)
@@ -38,34 +39,24 @@ public final class UserProfileViewController: UIViewController {
         addFriendButton.addTarget(self, action: #selector(didTapAdd), for: .touchUpInside)
     }
 
-    @objc public func didTapAdd() {
-        onAddFriend?()
-    }
-
-    public func setOnAddFriend(_ handler: @escaping () -> Void) {
-        onAddFriend = handler
-    }
+    @objc public func didTapAdd() { complete(()) }
 
     /// Test entry point: simulates "加好友" tap without UIKit event machinery.
-    public func simulateTapAddFriend() {
-        onAddFriend?()
-    }
-
-    /// Fire onPop when this VC is actually popped off the navigation stack.
-    /// viewDidDisappear with isMovingFromParent is reliable for animated:false pops
-    /// even when called from tests or from Swift Concurrency tasks — unlike
-    /// UINavigationControllerDelegate.didShow which UIKit can defer in those contexts.
-    public override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        if isMovingFromParent {
-            onPop?()
-        }
-    }
+    public func simulateTapAddFriend() { complete(()) }
 }
 
 // MARK: - RequestComposeViewController (step: requestCompose)
 
-public final class RequestComposeViewController: UIViewController {
+/// Extends KitBaseViewController<String>: "发送" calls complete(reason) to signal ok.
+///
+/// Draft preservation:
+/// - Opened with initialReason pre-filled in reasonField.
+/// - onDraftChange injected by RequestComposeStep; RequestComposeViewController calls it
+///   in willSignalBack() — only when the user backs out (not when sending).
+/// - This avoids touching the session directly in the VC (the step owns that mapping).
+/// - In tests, setting reasonField.text directly works because willSignalBack reads it
+///   synchronously in viewDidDisappear, before the .back continuation resumes.
+public final class RequestComposeViewController: KitBaseViewController<String> {
     public private(set) lazy var reasonField: UITextField = {
         let f = UITextField()
         f.placeholder = "申请理由"
@@ -80,21 +71,22 @@ public final class RequestComposeViewController: UIViewController {
         return b
     }()
 
-    private var onSend: ((String) -> Void)?
+    /// Injected by step. Called with the current draft text when the user backs out.
+    public var onDraftChange: ((String) -> Void)?
+
+    private let initialReason: String?
 
     public init(initialReason: String? = nil) {
+        self.initialReason = initialReason
         super.init(nibName: nil, bundle: nil)
-        self._initialReason = initialReason
     }
-    private var _initialReason: String?
     required init?(coder: NSCoder) { fatalError() }
 
     public override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
         title = "好友申请"
-
-        reasonField.text = _initialReason
+        reasonField.text = initialReason
         reasonField.translatesAutoresizingMaskIntoConstraints = false
         sendButton.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(reasonField)
@@ -109,26 +101,17 @@ public final class RequestComposeViewController: UIViewController {
         sendButton.addTarget(self, action: #selector(didTapSend), for: .touchUpInside)
     }
 
-    @objc public func didTapSend() {
-        onSend?(reasonField.text ?? "")
-    }
+    @objc public func didTapSend() { complete(reasonField.text ?? "") }
 
-    public func setOnSend(_ handler: @escaping (String) -> Void) {
-        onSend = handler
-    }
-
-    /// Test entry point: simulates "发送" tap without UIKit event machinery.
+    /// Test entry point: sets the reason field and simulates "发送" tap.
     public func simulateTapSend(reason: String? = nil) {
-        reasonField.text = reason ?? reasonField.text
-        onSend?(reasonField.text ?? "")
+        if let r = reason { reasonField.text = r }
+        complete(reasonField.text ?? "")
     }
 
-    /// Fire onPop when this VC is popped. viewDidDisappear+isMovingFromParent is
-    /// reliable for animated:false pops regardless of UIKit delegate timing.
-    public override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        if isMovingFromParent {
-            onPop?()
-        }
+    /// Called by KitBaseViewController.viewDidDisappear only on back (not on complete).
+    /// Saves current draft via onDraftChange so the step can persist it in session.data.
+    public override func willSignalBack() {
+        onDraftChange?(reasonField.text ?? "")
     }
 }

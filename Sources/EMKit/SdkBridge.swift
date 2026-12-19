@@ -1,90 +1,127 @@
 import Foundation
 import HyphenateChat
 
-// MARK: - Kit config
+// MARK: - KitConfig 配置
 
-/// 配置，由 demo/测试代码在 setup 时注入
-public struct KitConfig: Sendable {
-    /// 给定 userId，调用 server-demo 返回 token 和 appKey
+/// EMKit 初始化配置，由宿主在 `setup` 时一次性注入
+public struct KitConfig: @unchecked Sendable {
+    /// 给定 userId，由宿主（如请求 AppServer）返回 token 和 appKey
     public var tokenProvider: @Sendable (String) async throws -> (token: String, appKey: String)
+    /// 宿主显式注入的插件列表（在内置插件之后按序加载）
+    public var plugins: [any EmPlugin]
+    /// 主题配置
+    public var theme: EMKitTheme
+    /// 宿主资料异步提供器（可选）
+    public var userInfoProvider: UserInfoProvider?
 
-    public init(tokenProvider: @escaping @Sendable (String) async throws -> (token: String, appKey: String)) {
+    public init(
+        tokenProvider: @escaping @Sendable (String) async throws -> (token: String, appKey: String),
+        plugins: [any EmPlugin] = [],
+        theme: EMKitTheme = .default,
+        userInfoProvider: UserInfoProvider? = nil
+    ) {
         self.tokenProvider = tokenProvider
+        self.plugins = plugins
+        self.theme = theme
+        self.userInfoProvider = userInfoProvider
     }
 }
 
 // MARK: - SdkError
 
-struct SdkError: LocalizedError {
-    let code: Int
-    let errorDescription: String?
+/// 封装环信 SDK 返回的 EMError
+public struct SdkError: LocalizedError, Sendable {
+    public let code: Int
+    public let errorDescription: String?
 
-    init(_ e: EMError) {
+    public init(_ e: EMError) {
         code = e.code.rawValue
         errorDescription = e.errorDescription
     }
 }
 
-// MARK: - SdkBridge (SDK 桥接 + 数据层)
+// MARK: - SdkBridge（SDK 桥接与统一内存数据层）
 
-/// 把 HyphenateChat SDK 的回调桥接到 Kit 数据层（@MainActor 单线程写入）
+/// 将 HyphenateChat 5.2.0 回调与操作桥接到 Kit 内存数据层（@MainActor 单线程幂等写入）
 @MainActor
 public final class SdkBridge: NSObject {
 
-    // MARK: - Singleton
+    // MARK: - 单例
 
     public static let shared = SdkBridge()
 
-    // MARK: - Config & state
+    // MARK: - 配置与登录状态
 
     private var config: KitConfig?
     private(set) public var currentUserId: String?
 
-    // MARK: - Data stores (内存视图)
+    // MARK: - 内存数据视图（按主键幂等维护）
 
-    /// 会话列表（按置顶+最后消息时间排序）
+    /// 会话列表（置顶优先，其次按 lastMessageAt 降序）
     private(set) public var conversations: [Conversation] = []
 
-    /// 消息窗口：conversationId → 消息数组（按 timestamp/messageId 升序）
+    /// 消息窗口：conversationId → 消息列表（按 timestamp/messageId 升序）
     private(set) public var messageWindows: [String: [Message]] = [:]
 
-    // MARK: - Subscriptions
+    /// 联系人列表
+    private(set) public var contacts: [User] = []
+
+    /// 好友申请列表（按 userId 去重，保留最新一条）
+    private(set) public var contactRequests: [ContactRequest] = []
+
+    /// 已加入的群组列表
+    private(set) public var groups: [Group] = []
+
+    /// 群成员表：groupId → 群成员列表
+    private(set) public var groupMembers: [String: [GroupMember]] = [:]
+
+    /// 会话免打扰状态缓存：conversationId → isMuted
+    private var mutedConversationIds: Set<String> = []
+
+    /// 用户资料缓存：userId → User
+    private(set) public var userCache: [String: User] = [:]
+
+    // MARK: - 订阅列表
 
     private var conversationListeners: [([Conversation]) -> Void] = []
     private var messageWindowListeners: [String: [([Message]) -> Void]] = [:]
+    private var contactListeners: [([User]) -> Void] = []
+    private var contactRequestListeners: [([ContactRequest]) -> Void] = []
+    private var groupListeners: [([Group]) -> Void] = []
 
-    // MARK: - Connection events
+    /// 连接状态监听（兼容 E2E 测试及外部监听）
+    public var connectionChangedListeners: [(ConnectionState) -> Void] = []
 
-    var connectionChangedListeners: [(ConnectionState) -> Void] = []
-
-    // MARK: - Delegate registration flag
+    // MARK: - Delegate 注册标记
 
     private var delegatesRegistered = false
 
-    // MARK: - Setup
+    // MARK: - 初始化配置
 
     public func setup(config: KitConfig) {
         self.config = config
     }
 
-    // MARK: - Login
+    // MARK: - 登录与登出
 
     public func login(userId: String) async throws {
-        guard let config else { throw KitError.notRegistered("KitConfig not set — call setup first") }
+        guard let config else {
+            throw KitError.notRegistered("KitConfig 未配置，请先调用 Kit.shared.setup(config:)")
+        }
+
+        // 切换用户时先清空上一个用户的数据层
+        if let prev = currentUserId, prev != userId {
+            clearMemory()
+        }
 
         let (token, appKey) = try await config.tokenProvider(userId)
 
-        // If SDK not yet initialized with this appKey, init it
         let options = EMOptions(appkey: appKey)
         options.enableConsoleLog = true
         options.autoLoadConversations = true
-        // includeSendMessageInMessageListener defaults to NO — own sent messages won't trigger messagesDidReceive
-        // This is exactly what we want to avoid duplicates.
         EMClient.shared().initializeSDK(with: options)
 
-        // Register delegates BEFORE login so connection-state callbacks are not missed.
-        // The SDK fires connectionStateDidChange(.connected) during the login sequence;
-        // if we register AFTER the continuation we lose that notification.
+        // 登录前注册代理，避免遗漏连接状态与离线同步回调
         registerDelegatesIfNeeded()
 
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
@@ -97,14 +134,14 @@ public final class SdkBridge: NSObject {
             }
         }
 
-        // Back on @MainActor after the continuation — safe to mutate isolated state
         currentUserId = userId
+        Kit.shared.notifyPluginsLogin(userId: userId)
 
-        // Initial load
+        // 登录后刷新本地初始视图
         await loadConversationListFromSdk()
+        loadContactsFromLocal()
+        loadJoinedGroupsFromLocal()
     }
-
-    // MARK: - Logout
 
     public func logout() async throws {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
@@ -118,64 +155,124 @@ public final class SdkBridge: NSObject {
         }
         currentUserId = nil
         clearMemory()
+        Kit.shared.notifyPluginsLogout()
     }
 
-    // MARK: - Delegate registration
+    // MARK: - 代理注册管理
 
     private func registerDelegatesIfNeeded() {
         guard !delegatesRegistered else { return }
         delegatesRegistered = true
-        // nil queue = main thread for all callbacks
-        // EMClient.addDelegate:delegateQueue: is renamed to add(_:delegateQueue:) in Swift.
-        // Use explicit type annotation to pick the EMClientDelegate overload.
         let clientDel: EMClientDelegate = self
         EMClient.shared().add(clientDel, delegateQueue: nil)
         let chatDel: EMChatManagerDelegate = self
         EMClient.shared().chatManager?.add(chatDel, delegateQueue: nil)
         EMClient.shared().chatManager?.addConversation(delegate: self, queue: nil)
+        let contactDel: EMContactManagerDelegate = self
+        EMClient.shared().contactManager?.add(contactDel, delegateQueue: nil)
+        let groupDel: EMGroupManagerDelegate = self
+        EMClient.shared().groupManager?.add(groupDel, delegateQueue: nil)
     }
 
     public func unregisterDelegates() {
-        // EMClient.removeDelegate: takes untyped `id`, NOT renamed in Swift.
-        // Using removeDelegate(self) avoids matching the EMMultiDevicesDelegate overload of remove(_:).
         EMClient.shared().removeDelegate(self)
         EMClient.shared().chatManager?.remove(self)
+        EMClient.shared().contactManager?.removeDelegate(self)
+        EMClient.shared().groupManager?.removeDelegate(self)
         delegatesRegistered = false
     }
 
-    // MARK: - Memory management
+    // MARK: - 数据层清理与外部写入
 
     public func clearMemory() {
         conversations = []
         messageWindows = [:]
+        contacts = []
+        contactRequests = []
+        groups = []
+        groupMembers = [:]
+        mutedConversationIds = []
+        userCache = [:]
         notifyConversationListeners()
+        notifyContactListeners()
+        notifyContactRequestListeners()
+        notifyGroupListeners()
     }
 
-    // MARK: - Conversation operations
+    /// 允许宿主主动向数据层补充用户资料（按 userId 幂等写入）
+    public func upsertUsers(_ users: [User]) {
+        for user in users {
+            userCache[user.userId] = user
+        }
+        // 同步刷新联系人昵称头像
+        contacts = contacts.map { existing in
+            userCache[existing.userId] ?? existing
+        }
+        notifyContactListeners()
+    }
+
+    // MARK: - 会话操作
 
     public func loadConversationListFromSdk() async {
-        // getAllConversations(isSort:) returns local DB conversations
         let sdkConvs = EMClient.shared().chatManager?.getAllConversations(true) ?? []
         let models = sdkConvs.compactMap { sdkConv -> Conversation? in
             guard sdkConv.type == .chat || sdkConv.type == .groupChat else { return nil }
             let type: ConversationType = sdkConv.type == .groupChat ? .group : .single
             let latest = sdkConv.latestMessage.map { messageFromSdk($0) }
+            let lastTime = latest?.timestamp ?? 0
+            let cachedUser = type == .single ? userCache[sdkConv.conversationId] : nil
+            let cachedGroup = type == .group ? groups.first(where: { $0.groupId == sdkConv.conversationId }) : nil
             return Conversation(
                 conversationId: sdkConv.conversationId,
                 type: type,
                 unreadCount: Int(sdkConv.unreadMessagesCount),
-                latestMessage: latest,
-                isPinned: sdkConv.isPinned
+                lastMessage: latest,
+                lastMessageAt: lastTime,
+                isPinned: sdkConv.isPinned,
+                isMuted: mutedConversationIds.contains(sdkConv.conversationId),
+                name: cachedGroup?.name ?? cachedUser?.nickname,
+                avatarUrl: cachedUser?.avatarUrl
             )
         }
-        // Sort: pinned first, then by latestMessage timestamp desc
         conversations = models.sorted { a, b in
             if a.isPinned != b.isPinned { return a.isPinned }
-            let ta = a.latestMessage?.timestamp ?? 0
-            let tb = b.latestMessage?.timestamp ?? 0
-            return ta > tb
+            return a.lastMessageAt > b.lastMessageAt
         }
         notifyConversationListeners()
+    }
+
+    public func deleteConversation(conversationId: String, deleteMessages: Bool) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            EMClient.shared().chatManager?.deleteConversation(conversationId, isDeleteMessages: deleteMessages) { _, error in
+                if let error {
+                    cont.resume(throwing: SdkError(error))
+                } else {
+                    cont.resume()
+                }
+            }
+        }
+        conversations.removeAll { $0.conversationId == conversationId }
+        if deleteMessages {
+            messageWindows.removeValue(forKey: conversationId)
+            notifyMessageListeners(conversationId: conversationId)
+        }
+        notifyConversationListeners()
+    }
+
+    public func clearConversationMessages(conversationId: String, type: ConversationType) async throws {
+        let sdkConv = EMClient.shared().chatManager?.getConversation(
+            conversationId,
+            type: type == .group ? .groupChat : .chat,
+            createIfNotExist: false
+        )
+        var err: EMError?
+        sdkConv?.deleteAllMessages(&err)
+        if let err {
+            throw SdkError(err)
+        }
+        messageWindows[conversationId] = []
+        notifyMessageListeners(conversationId: conversationId)
+        await loadConversationListFromSdk()
     }
 
     public func markConversationRead(conversationId: String) async throws {
@@ -188,29 +285,70 @@ public final class SdkBridge: NSObject {
                 }
             }
         }
-        // Update in-memory unread count
         if let idx = conversations.firstIndex(where: { $0.conversationId == conversationId }) {
             conversations[idx].unreadCount = 0
             notifyConversationListeners()
         }
     }
 
-    // MARK: - Message window operations
+    public func setConversationPinned(conversationId: String, isPinned: Bool) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            EMClient.shared().chatManager?.pinConversation(conversationId, isPinned: isPinned) { error in
+                if let error {
+                    cont.resume(throwing: SdkError(error))
+                } else {
+                    cont.resume()
+                }
+            }
+        }
+        if let idx = conversations.firstIndex(where: { $0.conversationId == conversationId }) {
+            conversations[idx].isPinned = isPinned
+            conversations.sort { a, b in
+                if a.isPinned != b.isPinned { return a.isPinned }
+                return a.lastMessageAt > b.lastMessageAt
+            }
+            notifyConversationListeners()
+        }
+    }
 
-    public func openMessageWindow(conversationId: String, type: ConversationType) async throws -> [Message] {
-        // Load last 20 messages from local DB
+    public func setConversationMuted(conversationId: String, type: ConversationType, isMuted: Bool) async throws {
+        let param = EMSilentModeParam(paramType: .remindType)
+        param.remindType = isMuted ? .none : .all
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            EMClient.shared().pushManager?.setSilentModeForConversation(
+                conversationId,
+                conversationType: type == .group ? .groupChat : .chat,
+                params: param
+            ) { _, error in
+                if let error {
+                    cont.resume(throwing: SdkError(error))
+                } else {
+                    cont.resume()
+                }
+            }
+        }
+        if isMuted {
+            mutedConversationIds.insert(conversationId)
+        } else {
+            mutedConversationIds.remove(conversationId)
+        }
+        if let idx = conversations.firstIndex(where: { $0.conversationId == conversationId }) {
+            conversations[idx].isMuted = isMuted
+            notifyConversationListeners()
+        }
+    }
+
+    // MARK: - 消息窗口与收发操作
+
+    public func openMessageWindow(conversationId: String, type: ConversationType, limit: Int = 20) async throws -> [Message] {
         let sdkConv = EMClient.shared().chatManager?.getConversation(
             conversationId,
             type: type == .group ? .groupChat : .chat,
             createIfNotExist: false
         )
-        let sdkMessages = sdkConv?.loadMessagesStart(fromId: nil, count: 20, searchDirection: .up) ?? []
+        let sdkMessages = sdkConv?.loadMessagesStart(fromId: nil, count: Int32(limit), searchDirection: .up) ?? []
         let messages = sdkMessages.map { messageFromSdk($0) }
-        // Sort ascending by timestamp
-        let sorted = messages.sorted { a, b in
-            if a.timestamp != b.timestamp { return a.timestamp < b.timestamp }
-            return a.messageId < b.messageId
-        }
+        let sorted = sortMessages(messages)
         messageWindows[conversationId] = sorted
         notifyMessageListeners(conversationId: conversationId)
         return sorted
@@ -224,33 +362,21 @@ public final class SdkBridge: NSObject {
         )
         let sdkMessages = sdkConv?.loadMessagesStart(fromId: beforeMessageId, count: Int32(limit), searchDirection: .up) ?? []
         let messages = sdkMessages.map { messageFromSdk($0) }
-        let sorted = messages.sorted { a, b in
-            if a.timestamp != b.timestamp { return a.timestamp < b.timestamp }
-            return a.messageId < b.messageId
-        }
-        // Prepend to window
+        let sorted = sortMessages(messages)
         var window = messageWindows[conversationId] ?? []
-        // Upsert by messageId
         for msg in sorted {
             upsertMessage(&window, message: msg)
         }
-        window.sort { a, b in
-            if a.timestamp != b.timestamp { return a.timestamp < b.timestamp }
-            return a.messageId < b.messageId
-        }
-        messageWindows[conversationId] = window
+        messageWindows[conversationId] = sortMessages(window)
         notifyMessageListeners(conversationId: conversationId)
         return sorted
     }
 
-    // MARK: - Message send
-
-    /// Insert a local "sending" message into the window (before SDK confirms)
+    /// 在窗口中插入发送中的本地消息占位
     public func insertSendingMessage(_ message: Message) {
         let conversationId = message.conversationId
         var window = messageWindows[conversationId] ?? []
         upsertMessage(&window, message: message)
-        // Sending messages sort after confirmed ones — treat as max timestamp
         window.sort { a, b in
             if a.status == .sending && b.status != .sending { return false }
             if a.status != .sending && b.status == .sending { return true }
@@ -261,32 +387,83 @@ public final class SdkBridge: NSObject {
         notifyMessageListeners(conversationId: conversationId)
     }
 
-    /// Replace a local message (by localId) with the confirmed server message
+    /// 用服务端确认消息替换本地占位消息
     public func replaceLocalWithServer(localId: String, serverMessage: Message) {
         let conversationId = serverMessage.conversationId
         var window = messageWindows[conversationId] ?? []
-        // Remove the local placeholder (match by messageId == localId)
-        window.removeAll { $0.messageId == localId }
+        window.removeAll { $0.messageId == localId || $0.localId == localId }
         upsertMessage(&window, message: serverMessage)
-        window.sort { a, b in
-            if a.timestamp != b.timestamp { return a.timestamp < b.timestamp }
-            return a.messageId < b.messageId
-        }
-        messageWindows[conversationId] = window
+        messageWindows[conversationId] = sortMessages(window)
         notifyMessageListeners(conversationId: conversationId)
     }
 
-    /// Update the status of a message in the window
+    /// 更新窗口内指定消息的状态
     public func updateMessageStatus(messageId: String, conversationId: String, newStatus: MessageStatus, ext: [String: String]? = nil) {
         guard var window = messageWindows[conversationId],
-              let idx = window.firstIndex(where: { $0.messageId == messageId }) else { return }
+              let idx = window.firstIndex(where: { $0.messageId == messageId || $0.localId == messageId }) else { return }
         window[idx].status = newStatus
         if let ext { window[idx].ext = ext }
         messageWindows[conversationId] = window
         notifyMessageListeners(conversationId: conversationId)
     }
 
-    // MARK: - Send message via SDK
+    /// 根据 EMKit 的 Message 构建对应 HyphenateChat 消息体（支持一期全部 7 种类型）
+    public func buildSdkMessageBody(from msg: Message) throws -> EMMessageBody {
+        switch msg.type {
+        case .text:
+            return EMTextMessageBody(text: msg.text ?? "")
+        case .image:
+            guard let path = msg.attachment?.localPath, !path.isEmpty else {
+                throw KitError.invalidState("图片消息缺少本地路径 attachment.localPath")
+            }
+            let displayName = msg.attachment?.fileName ?? (path as NSString).lastPathComponent
+            let body = EMImageMessageBody(localPath: path, displayName: displayName)
+            if let w = msg.attachment?.width, let h = msg.attachment?.height, w > 0, h > 0 {
+                body.size = CGSize(width: w, height: h)
+            }
+            return body
+        case .voice:
+            guard let path = msg.attachment?.localPath, !path.isEmpty else {
+                throw KitError.invalidState("语音消息缺少本地路径 attachment.localPath")
+            }
+            let displayName = msg.attachment?.fileName ?? (path as NSString).lastPathComponent
+            let body = EMVoiceMessageBody(localPath: path, displayName: displayName)
+            body.duration = Int32(max(1, (msg.attachment?.durationMs ?? 1000) / 1000))
+            return body
+        case .video:
+            guard let path = msg.attachment?.localPath, !path.isEmpty else {
+                throw KitError.invalidState("视频消息缺少本地路径 attachment.localPath")
+            }
+            let displayName = msg.attachment?.fileName ?? (path as NSString).lastPathComponent
+            let body = EMVideoMessageBody(localPath: path, displayName: displayName)
+            body.duration = Int32(max(1, (msg.attachment?.durationMs ?? 1000) / 1000))
+            return body
+        case .file:
+            guard let path = msg.attachment?.localPath, !path.isEmpty else {
+                throw KitError.invalidState("文件消息缺少本地路径 attachment.localPath")
+            }
+            let displayName = msg.attachment?.fileName ?? (path as NSString).lastPathComponent
+            return EMFileMessageBody(localPath: path, displayName: displayName)
+        case .location:
+            guard let loc = msg.location else {
+                throw KitError.invalidState("位置消息缺少 location 字段")
+            }
+            return EMLocationMessageBody(
+                latitude: loc.latitude,
+                longitude: loc.longitude,
+                address: loc.address ?? "",
+                buildingName: loc.name ?? ""
+            )
+        case .userCard:
+            guard let card = msg.card else {
+                throw KitError.invalidState("名片消息缺少 card 字段")
+            }
+            var customExt: [String: String] = ["uid": card.userId]
+            if let nick = card.nickname { customExt["nickname"] = nick }
+            if let avatar = card.avatarUrl { customExt["avatar"] = avatar }
+            return EMCustomMessageBody(event: MessageTypeIds.userCard, customExt: customExt)
+        }
+    }
 
     public func sendSdkMessage(
         conversationId: String,
@@ -296,10 +473,11 @@ public final class SdkBridge: NSObject {
         ext: [String: String]?,
         type: ConversationType
     ) async throws -> (sent: EMChatMessage, localId: String) {
-        let sdkExt = ext.map { dict -> [String: Any] in
+        var sdkExt: [String: Any]? = nil
+        if let ext, !ext.isEmpty {
             var d: [String: Any] = [:]
-            for (k, v) in dict { d[k] = v }
-            return d
+            for (k, v) in ext { d[k] = v }
+            sdkExt = d
         }
         let msg = EMChatMessage(conversationID: conversationId, from: from, to: to, body: body, ext: sdkExt)
         msg.chatType = type == .group ? .groupChat : .chat
@@ -316,7 +494,77 @@ public final class SdkBridge: NSObject {
         }
     }
 
-    // MARK: - Read ack
+    /// 重发失败消息（5.2.0 通过再次调用 chatManager.send 实现）
+    public func resendSdkMessage(messageId: String) async throws -> Message {
+        guard let sdkMsg = EMClient.shared().chatManager?.getMessageWithMessageId(messageId) else {
+            throw KitError.invalidState("未在本地找到待重发消息: \(messageId)")
+        }
+        let sent: EMChatMessage = try await withCheckedThrowingContinuation { cont in
+            EMClient.shared().chatManager?.send(sdkMsg, progress: nil) { result, error in
+                if let error {
+                    cont.resume(throwing: SdkError(error))
+                } else {
+                    cont.resume(returning: result ?? sdkMsg)
+                }
+            }
+        }
+        let confirmed = messageFromSdk(sent)
+        replaceLocalWithServer(localId: messageId, serverMessage: confirmed)
+        await loadConversationListFromSdk()
+        return confirmed
+    }
+
+    /// 撤回消息并从本地窗口移除
+    public func recallMessage(messageId: String) async throws {
+        let convId = EMClient.shared().chatManager?.getMessageWithMessageId(messageId)?.conversationId
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            EMClient.shared().chatManager?.recallMessage(withMessageId: messageId, ext: nil) { error in
+                if let error {
+                    cont.resume(throwing: SdkError(error))
+                } else {
+                    cont.resume()
+                }
+            }
+        }
+        if let convId {
+            removeMessageFromWindow(conversationId: convId, messageId: messageId)
+        } else {
+            for key in messageWindows.keys {
+                removeMessageFromWindow(conversationId: key, messageId: messageId)
+            }
+        }
+        await loadConversationListFromSdk()
+    }
+
+    /// 删除单条本地消息
+    public func deleteMessage(messageId: String) async throws {
+        guard let sdkMsg = EMClient.shared().chatManager?.getMessageWithMessageId(messageId) else {
+            for key in messageWindows.keys {
+                removeMessageFromWindow(conversationId: key, messageId: messageId)
+            }
+            return
+        }
+        let convId = sdkMsg.conversationId
+        let sdkConv = EMClient.shared().chatManager?.getConversation(
+            convId,
+            type: sdkMsg.chatType == .groupChat ? .groupChat : .chat,
+            createIfNotExist: false
+        )
+        var err: EMError?
+        sdkConv?.deleteMessage(withId: messageId, error: &err)
+        if let err {
+            throw SdkError(err)
+        }
+        removeMessageFromWindow(conversationId: convId, messageId: messageId)
+        await loadConversationListFromSdk()
+    }
+
+    private func removeMessageFromWindow(conversationId: String, messageId: String) {
+        guard var window = messageWindows[conversationId] else { return }
+        window.removeAll { $0.messageId == messageId || $0.localId == messageId }
+        messageWindows[conversationId] = window
+        notifyMessageListeners(conversationId: conversationId)
+    }
 
     public func sendReadAck(conversationId: String, messageId: String) async throws {
         guard let sdkMsg = EMClient.shared().chatManager?.getMessageWithMessageId(messageId) else { return }
@@ -331,14 +579,282 @@ public final class SdkBridge: NSObject {
         }
     }
 
-    // MARK: - Reconnect reconciliation
+    /// 下载消息附件并返回本地文件路径
+    public func downloadAttachment(messageId: String) async throws -> String {
+        guard let sdkMsg = EMClient.shared().chatManager?.getMessageWithMessageId(messageId) else {
+            throw KitError.invalidState("未找到消息: \(messageId)")
+        }
+        let downloaded: EMChatMessage = try await withCheckedThrowingContinuation { cont in
+            EMClient.shared().chatManager?.downloadMessageAttachment(sdkMsg, progress: nil) { msg, error in
+                if let error {
+                    cont.resume(throwing: SdkError(error))
+                } else {
+                    cont.resume(returning: msg ?? sdkMsg)
+                }
+            }
+        }
+        if let fileBody = downloaded.body as? EMFileMessageBody, let localPath = fileBody.localPath {
+            return localPath
+        }
+        return ""
+    }
+
+    // MARK: - 联系人与好友申请操作
+
+    @discardableResult
+    public func loadContactsFromLocal() -> [User] {
+        let ids = EMClient.shared().contactManager?.getContacts() ?? []
+        let list = ids.map { uid -> User in
+            userCache[uid] ?? User(userId: uid)
+        }
+        contacts = list
+        notifyContactListeners()
+        return list
+    }
+
+    public func sendContactRequest(userId: String, reason: String?) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            EMClient.shared().contactManager?.addContact(userId, message: reason) { _, error in
+                if let error {
+                    cont.resume(throwing: SdkError(error))
+                } else {
+                    cont.resume()
+                }
+            }
+        }
+    }
+
+    public func acceptContactRequest(userId: String) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            EMClient.shared().contactManager?.approveFriendRequest(fromUser: userId) { _, error in
+                if let error {
+                    cont.resume(throwing: SdkError(error))
+                } else {
+                    cont.resume()
+                }
+            }
+        }
+        if let idx = contactRequests.firstIndex(where: { $0.userId == userId }) {
+            contactRequests[idx].status = .accepted
+            notifyContactRequestListeners()
+        }
+        loadContactsFromLocal()
+    }
+
+    public func declineContactRequest(userId: String) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            EMClient.shared().contactManager?.declineFriendRequest(fromUser: userId) { _, error in
+                if let error {
+                    cont.resume(throwing: SdkError(error))
+                } else {
+                    cont.resume()
+                }
+            }
+        }
+        if let idx = contactRequests.firstIndex(where: { $0.userId == userId }) {
+            contactRequests[idx].status = .declined
+            notifyContactRequestListeners()
+        }
+    }
+
+    public func removeContact(userId: String) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            EMClient.shared().contactManager?.deleteContact(userId, isDeleteConversation: false) { _, error in
+                if let error {
+                    cont.resume(throwing: SdkError(error))
+                } else {
+                    cont.resume()
+                }
+            }
+        }
+        contacts.removeAll { $0.userId == userId }
+        notifyContactListeners()
+    }
+
+    // MARK: - 群组操作
+
+    @discardableResult
+    public func loadJoinedGroupsFromLocal() -> [Group] {
+        let sdkGroups = EMClient.shared().groupManager?.getJoinedGroups() ?? []
+        let models = sdkGroups.map { groupFromSdk($0) }
+        groups = models
+        notifyGroupListeners()
+        return models
+    }
+
+    public func fetchGroupInfo(groupId: String) async throws -> Group {
+        let sdkGroup: EMGroup = try await withCheckedThrowingContinuation { cont in
+            EMClient.shared().groupManager?.getGroupSpecificationFromServer(withId: groupId, fetchMembers: true) { group, error in
+                if let error {
+                    cont.resume(throwing: SdkError(error))
+                } else if let group {
+                    cont.resume(returning: group)
+                } else {
+                    cont.resume(throwing: KitError.invalidState("获取群信息为空: \(groupId)"))
+                }
+            }
+        }
+        let model = groupFromSdk(sdkGroup)
+        upsertGroup(model)
+        syncMembersFromSdkGroup(sdkGroup)
+        return model
+    }
+
+    public func createGroup(name: String, description: String?, memberIds: [String], allowMemberInvite: Bool = true) async throws -> Group {
+        let configs = EMGroupConfigs()
+        configs.maxUsers = 200
+        configs.isPublic = false
+        configs.allowInvites = allowMemberInvite
+        configs.isInviteNeedConfirm = false
+        let sdkGroup: EMGroup = try await withCheckedThrowingContinuation { cont in
+            EMClient.shared().groupManager?.createGroup(
+                withSubject: name,
+                avatar: nil,
+                description: description ?? "",
+                invitees: memberIds,
+                message: nil,
+                setting: configs
+            ) { group, error in
+                if let error {
+                    cont.resume(throwing: SdkError(error))
+                } else if let group {
+                    cont.resume(returning: group)
+                } else {
+                    cont.resume(throwing: KitError.invalidState("建群返回空对象"))
+                }
+            }
+        }
+        let model = groupFromSdk(sdkGroup)
+        upsertGroup(model)
+        syncMembersFromSdkGroup(sdkGroup)
+        return model
+    }
+
+    public func updateGroupInfo(groupId: String, name: String?, description: String?, announcement: String?) async throws {
+        if let name {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                EMClient.shared().groupManager?.updateGroupSubject(name, forGroup: groupId) { _, error in
+                    if let error { cont.resume(throwing: SdkError(error)) } else { cont.resume() }
+                }
+            }
+        }
+        if let description {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                EMClient.shared().groupManager?.updateDescription(description, forGroup: groupId) { _, error in
+                    if let error { cont.resume(throwing: SdkError(error)) } else { cont.resume() }
+                }
+            }
+        }
+        if let announcement {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                EMClient.shared().groupManager?.updateGroupAnnouncement(withId: groupId, announcement: announcement) { _, error in
+                    if let error { cont.resume(throwing: SdkError(error)) } else { cont.resume() }
+                }
+            }
+        }
+        _ = try? await fetchGroupInfo(groupId: groupId)
+    }
+
+    public func loadGroupMembers(groupId: String, cursor: String?, limit: Int) async throws -> (items: [GroupMember], nextCursor: String?) {
+        let result: EMCursorResult<NSString> = try await withCheckedThrowingContinuation { cont in
+            EMClient.shared().groupManager?.getGroupMemberListFromServer(
+                withId: groupId,
+                cursor: cursor ?? "",
+                pageSize: limit
+            ) { res, error in
+                if let error {
+                    cont.resume(throwing: SdkError(error))
+                } else if let res {
+                    cont.resume(returning: res)
+                } else {
+                    cont.resume(returning: EMCursorResult())
+                }
+            }
+        }
+        let group = try? await fetchGroupInfo(groupId: groupId)
+        let ownerId = group?.ownerId
+        let memberIds = (result.list ?? []).map { $0 as String }
+        var members = memberIds.map { uid -> GroupMember in
+            GroupMember(groupId: groupId, userId: uid, role: uid == ownerId ? .owner : .member)
+        }
+        if let ownerId, !members.contains(where: { $0.userId == ownerId }) {
+            members.insert(GroupMember(groupId: groupId, userId: ownerId, role: .owner), at: 0)
+        }
+        groupMembers[groupId] = members
+        let next = (result.cursor?.isEmpty == false) ? result.cursor : nil
+        return (members, next)
+    }
+
+    public func addGroupMembers(groupId: String, userIds: [String]) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            EMClient.shared().groupManager?.addMembers(userIds, toGroup: groupId, message: nil) { _, error in
+                if let error { cont.resume(throwing: SdkError(error)) } else { cont.resume() }
+            }
+        }
+        _ = try? await fetchGroupInfo(groupId: groupId)
+    }
+
+    public func removeGroupMembers(groupId: String, userIds: [String]) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            EMClient.shared().groupManager?.removeMembers(userIds, fromGroup: groupId) { _, error in
+                if let error { cont.resume(throwing: SdkError(error)) } else { cont.resume() }
+            }
+        }
+        groupMembers[groupId]?.removeAll { userIds.contains($0.userId) }
+        _ = try? await fetchGroupInfo(groupId: groupId)
+    }
+
+    public func setGroupAdmin(groupId: String, userId: String, isAdmin: Bool) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            if isAdmin {
+                EMClient.shared().groupManager?.addAdmin(userId, toGroup: groupId) { _, error in
+                    if let error { cont.resume(throwing: SdkError(error)) } else { cont.resume() }
+                }
+            } else {
+                EMClient.shared().groupManager?.removeAdmin(userId, fromGroup: groupId) { _, error in
+                    if let error { cont.resume(throwing: SdkError(error)) } else { cont.resume() }
+                }
+            }
+        }
+        _ = try? await fetchGroupInfo(groupId: groupId)
+    }
+
+    public func leaveGroup(groupId: String) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            EMClient.shared().groupManager?.leaveGroup(groupId) { error in
+                if let error { cont.resume(throwing: SdkError(error)) } else { cont.resume() }
+            }
+        }
+        groups.removeAll { $0.groupId == groupId }
+        groupMembers.removeValue(forKey: groupId)
+        notifyGroupListeners()
+    }
+
+    public func destroyGroup(groupId: String) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            EMClient.shared().groupManager?.destroyGroup(groupId) { error in
+                if let error { cont.resume(throwing: SdkError(error)) } else { cont.resume() }
+            }
+        }
+        groups.removeAll { $0.groupId == groupId }
+        groupMembers.removeValue(forKey: groupId)
+        notifyGroupListeners()
+    }
+
+    public func transferGroupOwner(groupId: String, newOwnerId: String) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            EMClient.shared().groupManager?.updateGroupOwner(groupId, newOwner: newOwnerId) { _, error in
+                if let error { cont.resume(throwing: SdkError(error)) } else { cont.resume() }
+            }
+        }
+        _ = try? await fetchGroupInfo(groupId: groupId)
+    }
+
+    // MARK: - 断线重连对账
 
     public func reconcileAfterReconnect(openConversationId: String?, openType: ConversationType?) async {
-        // Reload conversation list
         await loadConversationListFromSdk()
-        // If a chat window is open, fetch latest page from server and merge
         guard let convId = openConversationId, let type = openType else { return }
-        // Pull latest 20 from server
         let option = EMFetchServerMessagesOption()
         option.direction = .up
         option.isSave = true
@@ -349,20 +865,14 @@ public final class SdkBridge: NSObject {
                 cursor: nil,
                 pageSize: 20,
                 option: option
-            ) { result, error in
-                // Capture the message list on the callback's thread (may be background).
-                // Dispatch ALL @MainActor-isolated mutations to the main actor.
+            ) { result, _ in
                 let msgList = result?.list
                 Task { @MainActor [weak self] in
                     if let msgs = msgList, let self {
                         let models = msgs.map { self.messageFromSdk($0) }
                         var window = self.messageWindows[convId] ?? []
                         for msg in models { self.upsertMessage(&window, message: msg) }
-                        window.sort { a, b in
-                            if a.timestamp != b.timestamp { return a.timestamp < b.timestamp }
-                            return a.messageId < b.messageId
-                        }
-                        self.messageWindows[convId] = window
+                        self.messageWindows[convId] = self.sortMessages(window)
                         self.notifyMessageListeners(conversationId: convId)
                     }
                     cont.resume()
@@ -371,19 +881,17 @@ public final class SdkBridge: NSObject {
         }
     }
 
-    // MARK: - Subscription
+    // MARK: - 数据订阅
 
     public func subscribeConversations(_ listener: @escaping ([Conversation]) -> Void) {
         conversationListeners.append(listener)
-        // Immediately fire with current snapshot
         listener(conversations)
     }
 
     public func subscribeMessages(conversationId: String, listener: @escaping ([Message]) -> Void) {
-        if messageWindowListeners[conversationId] == nil {
-            messageWindowListeners[conversationId] = []
-        }
-        messageWindowListeners[conversationId]!.append(listener)
+        var list = messageWindowListeners[conversationId] ?? []
+        list.append(listener)
+        messageWindowListeners[conversationId] = list
         listener(messageWindows[conversationId] ?? [])
     }
 
@@ -391,7 +899,22 @@ public final class SdkBridge: NSObject {
         messageWindowListeners.removeValue(forKey: conversationId)
     }
 
-    // MARK: - Helpers
+    public func subscribeContacts(_ listener: @escaping ([User]) -> Void) {
+        contactListeners.append(listener)
+        listener(contacts)
+    }
+
+    public func subscribeContactRequests(_ listener: @escaping ([ContactRequest]) -> Void) {
+        contactRequestListeners.append(listener)
+        listener(contactRequests)
+    }
+
+    public func subscribeGroups(_ listener: @escaping ([Group]) -> Void) {
+        groupListeners.append(listener)
+        listener(groups)
+    }
+
+    // MARK: - 内部通知与幂等工具
 
     private func notifyConversationListeners() {
         let snapshot = conversations
@@ -404,61 +927,195 @@ public final class SdkBridge: NSObject {
         for l in listeners { l(snapshot) }
     }
 
+    private func notifyContactListeners() {
+        let snapshot = contacts
+        for l in contactListeners { l(snapshot) }
+    }
+
+    private func notifyContactRequestListeners() {
+        let snapshot = contactRequests
+        for l in contactRequestListeners { l(snapshot) }
+    }
+
+    private func notifyGroupListeners() {
+        let snapshot = groups
+        for l in groupListeners { l(snapshot) }
+    }
+
+    private func sortMessages(_ messages: [Message]) -> [Message] {
+        messages.sorted { a, b in
+            if a.timestamp != b.timestamp { return a.timestamp < b.timestamp }
+            return a.messageId < b.messageId
+        }
+    }
+
     private func upsertMessage(_ window: inout [Message], message: Message) {
-        // If the same serverId already exists, update it
         if let idx = window.firstIndex(where: { $0.messageId == message.messageId }) {
             window[idx] = message
             return
         }
-        // If this server message was a localId message we tracked
-        if let localId = message.localId,
-           let idx = window.firstIndex(where: { $0.messageId == localId }) {
+        if let idx = window.firstIndex(where: { $0.messageId == message.localId || $0.localId == message.localId }) {
             window[idx] = message
             return
         }
         window.append(message)
     }
 
-    // MARK: - SDK Model conversion
+    private func upsertGroup(_ group: Group) {
+        if let idx = groups.firstIndex(where: { $0.groupId == group.groupId }) {
+            groups[idx] = group
+        } else {
+            groups.append(group)
+        }
+        notifyGroupListeners()
+    }
+
+    private func syncMembersFromSdkGroup(_ sdkGroup: EMGroup) {
+        let gid = sdkGroup.groupId ?? ""
+        let ownerId = sdkGroup.owner
+        let adminSet = Set(sdkGroup.adminList ?? [])
+        var result: [GroupMember] = []
+        if let ownerId, !ownerId.isEmpty {
+            result.append(GroupMember(groupId: gid, userId: ownerId, role: .owner))
+        }
+        for admin in sdkGroup.adminList ?? [] where admin != ownerId {
+            result.append(GroupMember(groupId: gid, userId: admin, role: .admin))
+        }
+        for member in sdkGroup.memberList ?? [] where member != ownerId && !adminSet.contains(member) {
+            result.append(GroupMember(groupId: gid, userId: member, role: .member))
+        }
+        groupMembers[gid] = result
+    }
+
+    // MARK: - SDK 模型转换
+
+    public func groupFromSdk(_ sdkGroup: EMGroup) -> Group {
+        Group(
+            groupId: sdkGroup.groupId ?? "",
+            name: sdkGroup.groupName,
+            description: sdkGroup.description,
+            announcement: sdkGroup.announcement,
+            ownerId: sdkGroup.owner,
+            memberCount: Int(sdkGroup.occupantsCount)
+        )
+    }
 
     public func messageFromSdk(_ sdkMsg: EMChatMessage) -> Message {
-        let type: ConversationType = sdkMsg.chatType == .groupChat ? .group : .single
-        let text: String? = (sdkMsg.body as? EMTextMessageBody)?.text
-        let sdkStatus = sdkMsg.status
+        let convType: ConversationType = sdkMsg.chatType == .groupChat ? .group : .single
+        let direction: MessageDirection = sdkMsg.direction == .receive ? .receive : .send
         let status: MessageStatus
-        switch sdkStatus {
-        case .pending, .delivering:
-            status = .sending
-        case .succeed:
-            status = .sent
-        case .failed:
-            status = .failed
-        @unknown default:
+        if direction == .receive {
             status = .received
-        }
-        // Convert ext NSDictionary to [String: String]
-        var extMap: [String: String]? = nil
-        if let ext = sdkMsg.ext as? [String: Any], !ext.isEmpty {
-            var m: [String: String] = [:]
-            for (k, v) in ext { m[k] = "\(v)" }
-            extMap = m
-        }
-        // Direction: received messages show as .received status even if status=succeed
-        let finalStatus: MessageStatus
-        if sdkMsg.direction == .receive {
-            finalStatus = .received
         } else {
-            finalStatus = status
+            switch sdkMsg.status {
+            case .pending, .delivering: status = .sending
+            case .succeed: status = .sent
+            case .failed: status = .failed
+            @unknown default: status = .sent
+            }
         }
+
+        var extMap: [String: String] = [:]
+        if let ext = sdkMsg.ext as? [String: Any] {
+            for (k, v) in ext { extMap[k] = "\(v)" }
+        }
+
+        var msgType: MessageType = .text
+        var text: String? = nil
+        var attachment: Attachment? = nil
+        var location: Location? = nil
+        var card: UserCard? = nil
+
+        switch sdkMsg.body {
+        case let b as EMTextMessageBody:
+            msgType = .text
+            text = b.text
+        case let b as EMImageMessageBody:
+            msgType = .image
+            attachment = Attachment(
+                remoteUrl: b.remotePath,
+                localPath: b.localPath,
+                thumbnailUrl: b.thumbnailRemotePath,
+                fileName: b.displayName,
+                mimeType: "image/jpeg",
+                sizeBytes: Int(b.fileLength),
+                width: Int(b.size.width),
+                height: Int(b.size.height),
+                durationMs: nil
+            )
+        case let b as EMVoiceMessageBody:
+            msgType = .voice
+            attachment = Attachment(
+                remoteUrl: b.remotePath,
+                localPath: b.localPath,
+                fileName: b.displayName,
+                mimeType: "audio/mpeg",
+                sizeBytes: Int(b.fileLength),
+                durationMs: Int(b.duration) * 1000
+            )
+        case let b as EMVideoMessageBody:
+            msgType = .video
+            attachment = Attachment(
+                remoteUrl: b.remotePath,
+                localPath: b.localPath,
+                thumbnailUrl: b.thumbnailRemotePath,
+                fileName: b.displayName,
+                mimeType: "video/mp4",
+                sizeBytes: Int(b.fileLength),
+                durationMs: Int(b.duration) * 1000
+            )
+        case let b as EMFileMessageBody:
+            msgType = .file
+            attachment = Attachment(
+                remoteUrl: b.remotePath,
+                localPath: b.localPath,
+                fileName: b.displayName,
+                sizeBytes: Int(b.fileLength)
+            )
+        case let b as EMLocationMessageBody:
+            msgType = .location
+            location = Location(
+                latitude: b.latitude,
+                longitude: b.longitude,
+                name: b.buildingName,
+                address: b.address
+            )
+        case let b as EMCustomMessageBody:
+            if b.event == MessageTypeIds.userCard {
+                msgType = .userCard
+                let uid = b.customExt["uid"] ?? ""
+                card = UserCard(
+                    userId: uid,
+                    nickname: b.customExt["nickname"],
+                    avatarUrl: b.customExt["avatar"]
+                )
+            } else {
+                msgType = .text
+                text = "[\(b.event ?? "自定义消息")]"
+            }
+        default:
+            msgType = .text
+            text = ""
+        }
+
+        let ts = Int(sdkMsg.timestamp)
+        let localTs = Int(sdkMsg.localTime)
         return Message(
             messageId: sdkMsg.messageId,
+            localId: sdkMsg.messageId,
             conversationId: sdkMsg.conversationId,
-            conversationType: type,
+            conversationType: convType,
             from: sdkMsg.from,
             to: sdkMsg.to,
-            timestamp: sdkMsg.timestamp,
+            type: msgType,
             text: text,
-            status: finalStatus,
+            attachment: attachment,
+            location: location,
+            card: card,
+            timestamp: ts,
+            localTimestamp: localTs > 0 ? localTs : ts,
+            status: status,
+            direction: direction,
             ext: extMap
         )
     }
@@ -474,25 +1131,31 @@ extension SdkBridge: EMClientDelegate {
         case .disconnected: state = .disconnected
         default: state = .connecting
         }
-        // Task { @MainActor } marshals to the main actor from any thread,
-        // regardless of whether the SDK called us on main or a background thread.
         Task { @MainActor [weak self] in
             self?.connectionChangedListeners.forEach { $0(state) }
+            Kit.shared.emitEvent(EventNames.connectionChanged, payload: ConnectionChangedPayload(state: state))
         }
     }
 
     nonisolated public func tokenWillExpire(_ aErrorCode: EMErrorCode) {
-        // kit emits authTokenWillExpire event (not wired in this spike)
+        Task { @MainActor [weak self] in
+            Kit.shared.emitEvent(EventNames.authTokenWillExpire, payload: ())
+            guard let self, let uid = self.currentUserId, let provider = self.config?.tokenProvider else { return }
+            if let (newToken, _) = try? await provider(uid) {
+                try? await EMClient.shared().renewToken(newToken)
+            }
+        }
     }
 
     nonisolated public func tokenDidExpire(_ aErrorCode: EMErrorCode) {
-        // kit emits authTokenExpired event (not wired in this spike)
+        Task { @MainActor in
+            Kit.shared.emitEvent(EventNames.authTokenExpired, payload: ())
+        }
     }
 
-    nonisolated public func onOfflineMessageSyncStart() { }
+    nonisolated public func onOfflineMessageSyncStart() {}
 
     nonisolated public func onOfflineMessageSyncFinish() {
-        // After offline messages are delivered, reload conversation list
         Task { @MainActor [weak self] in
             await self?.loadConversationListFromSdk()
         }
@@ -502,6 +1165,8 @@ extension SdkBridge: EMClientDelegate {
         if error == nil {
             Task { @MainActor [weak self] in
                 await self?.loadConversationListFromSdk()
+                self?.loadContactsFromLocal()
+                self?.loadJoinedGroupsFromLocal()
             }
         }
     }
@@ -511,41 +1176,42 @@ extension SdkBridge: EMClientDelegate {
 
 extension SdkBridge: EMChatManagerDelegate {
     nonisolated public func messagesDidReceive(_ aMessages: [EMChatMessage]) {
-        // Q2 answer: This fires ONLY for incoming messages (includeSendMessageInMessageListener defaults NO)
-        // So own sent messages do NOT trigger this — no duplicates.
         Task { @MainActor [weak self] in
             guard let self else { return }
             for sdkMsg in aMessages {
-                let msg = self.messageFromSdk(sdkMsg)
+                let rawMsg = self.messageFromSdk(sdkMsg)
+                // 经过收消息后中间件管道
+                guard let msg = try? await Kit.shared.applyAfterReceiveMiddlewares(rawMsg) else { continue }
                 let convId = msg.conversationId
                 var windowWasOpen = false
                 if var window = self.messageWindows[convId] {
                     windowWasOpen = true
                     self.upsertMessage(&window, message: msg)
-                    window.sort { a, b in
-                        if a.timestamp != b.timestamp { return a.timestamp < b.timestamp }
-                        return a.messageId < b.messageId
-                    }
-                    self.messageWindows[convId] = window
+                    self.messageWindows[convId] = self.sortMessages(window)
                     self.notifyMessageListeners(conversationId: convId)
                 }
-                // Update conversation list
                 await self.loadConversationListFromSdk()
                 if windowWasOpen {
-                    // Chat window is open in foreground: incoming messages count as read
-                    // (docs/data-layer.md §5 — unread stays 0). Called AFTER the list reload
-                    // so the in-memory unread count isn't overwritten back to non-zero.
                     try? await self.markConversationRead(conversationId: convId)
                 }
             }
         }
     }
 
-    nonisolated public func messageStatusDidChange(_ aMessage: EMChatMessage, error aError: EMError?) {
-        // Q1 answer: messageId does NOT change — it stays the same local id.
-        // The send completion callback returns the updated message with server-side id populated.
-        // This delegate fires when sendMessage completion is nil, NOT used in our spike.
+    nonisolated public func messagesInfoDidRecall(_ aRecallMessagesInfo: [EMRecallMessageInfo]) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            for info in aRecallMessagesInfo {
+                let msgId = info.recallMessageId
+                for (convId, _) in self.messageWindows {
+                    self.removeMessageFromWindow(conversationId: convId, messageId: msgId)
+                }
+            }
+            await self.loadConversationListFromSdk()
+        }
     }
+
+    nonisolated public func messageStatusDidChange(_ aMessage: EMChatMessage, error aError: EMError?) {}
 }
 
 // MARK: - EMConversationDelegate
@@ -554,6 +1220,61 @@ extension SdkBridge: EMConversationDelegate {
     nonisolated public func conversationListDidUpdate(_ aConversationList: [EMConversation]) {
         Task { @MainActor [weak self] in
             await self?.loadConversationListFromSdk()
+        }
+    }
+}
+
+// MARK: - EMContactManagerDelegate
+
+extension SdkBridge: EMContactManagerDelegate {
+    nonisolated public func friendRequestDidReceive(fromUser aUsername: String, message aMessage: String?) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let req = ContactRequest(
+                userId: aUsername,
+                nickname: self.userCache[aUsername]?.nickname,
+                avatarUrl: self.userCache[aUsername]?.avatarUrl,
+                reason: aMessage,
+                timestamp: Int(Date().timeIntervalSince1970 * 1000),
+                status: .pending
+            )
+            // 同一人多次申请只保留最新一条
+            self.contactRequests.removeAll { $0.userId == aUsername }
+            self.contactRequests.insert(req, at: 0)
+            self.notifyContactRequestListeners()
+        }
+    }
+
+    nonisolated public func friendshipDidAdd(byUser aUsername: String) {
+        Task { @MainActor [weak self] in
+            self?.loadContactsFromLocal()
+        }
+    }
+
+    nonisolated public func friendshipDidRemove(byUser aUsername: String) {
+        Task { @MainActor [weak self] in
+            self?.contacts.removeAll { $0.userId == aUsername }
+            self?.notifyContactListeners()
+        }
+    }
+}
+
+// MARK: - EMGroupManagerDelegate
+
+extension SdkBridge: EMGroupManagerDelegate {
+    nonisolated public func groupListDidUpdate(_ aGroupList: [EMGroup]) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.groups = aGroupList.map { self.groupFromSdk($0) }
+            self.notifyGroupListeners()
+        }
+    }
+
+    nonisolated public func groupSpecificationDidUpdate(_ aGroup: EMGroup) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.upsertGroup(self.groupFromSdk(aGroup))
+            self.syncMembersFromSdkGroup(aGroup)
         }
     }
 }

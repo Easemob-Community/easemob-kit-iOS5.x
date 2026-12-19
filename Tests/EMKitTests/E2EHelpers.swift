@@ -5,8 +5,8 @@ import XCTest
 // MARK: - E2E test constants
 
 let deviceUser = "emkit_ios_a"
-let serverDemoUrl = "http://localhost:3917"
-let peerBotUrl = "http://localhost:3918"
+let serverDemoUrl = ProcessInfo.processInfo.environment["SERVER_DEMO_URL"] ?? "http://localhost:3000"
+let peerBotUrl = ProcessInfo.processInfo.environment["PEER_BOT_URL"] ?? "http://localhost:3918"
 let testPassword = "emkit-e2e-pass"
 let peerBotUser = "emkit_bot"
 
@@ -114,9 +114,16 @@ func serverLogin(userId: String = deviceUser) async throws -> (token: String, ap
     return (resp.token, resp.appKey)
 }
 
-/// Ensure device user is registered via peer-bot
+/// Ensure device user is registered via server-demo and peer-bot
 func ensureDeviceUser() async throws {
-    struct EnsureBody: Encodable {}
+    // 1. 先在 server-demo 幂等注册测试账号（已存在时返回 409，忽略）
+    var regReq = URLRequest(url: URL(string: "\(serverDemoUrl)/api/register")!)
+    regReq.httpMethod = "POST"
+    regReq.addValue("application/json", forHTTPHeaderField: "Content-Type")
+    regReq.httpBody = try JSONSerialization.data(withJSONObject: ["username": deviceUser, "password": testPassword])
+    _ = try? await URLSession.shared.data(for: regReq)
+
+    // 2. 通知 peer-bot 确保对端账号存在
     var req = URLRequest(url: URL(string: "\(peerBotUrl)/users/ensure")!)
     req.httpMethod = "POST"
     req.addValue("application/json", forHTTPHeaderField: "Content-Type")

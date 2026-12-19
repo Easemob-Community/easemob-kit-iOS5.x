@@ -36,8 +36,175 @@ public enum ConnectionState: String, CaseIterable, Sendable {
     case disconnected = "disconnected"
 }
 
+/// 消息类型，取值与 messageTypes 一致
+public enum MessageType: String, CaseIterable, Sendable {
+    case text = "text"
+    case image = "image"
+    case voice = "voice"
+    case video = "video"
+    case file = "file"
+    case location = "location"
+    case userCard = "userCard"
+}
+
+/// 消息状态
+public enum MessageStatus: String, CaseIterable, Sendable {
+    case sending = "sending"
+    case sent = "sent"
+    case failed = "failed"
+    case received = "received"
+}
+
+/// 消息方向
+public enum MessageDirection: String, CaseIterable, Sendable {
+    case send = "send"
+    case receive = "receive"
+}
+
+/// 群成员角色
+public enum GroupMemberRole: String, CaseIterable, Sendable {
+    case owner = "owner"
+    case admin = "admin"
+    case member = "member"
+}
+
+/// 好友申请状态
+public enum ContactRequestStatus: String, CaseIterable, Sendable {
+    case pending = "pending"
+    case accepted = "accepted"
+    case declined = "declined"
+}
+
+/// 会话
+public struct Conversation: Sendable, Equatable {
+    public var conversationId: String
+    public var type: ConversationType
+    public var unreadCount: Int
+    public var lastMessage: Message?
+    public var lastMessageAt: Int
+    public var isPinned: Bool
+    public var isMuted: Bool
+    public var name: String?
+    public var avatarUrl: String?
+
+    public init(conversationId: String, type: ConversationType, unreadCount: Int, lastMessage: Message? = nil, lastMessageAt: Int, isPinned: Bool, isMuted: Bool, name: String? = nil, avatarUrl: String? = nil) {
+        self.conversationId = conversationId
+        self.type = type
+        self.unreadCount = unreadCount
+        self.lastMessage = lastMessage
+        self.lastMessageAt = lastMessageAt
+        self.isPinned = isPinned
+        self.isMuted = isMuted
+        self.name = name
+        self.avatarUrl = avatarUrl
+    }
+}
+
+/// 消息（主键 messageId；发送中为本地 id，确认后换成服务端 id，localId 保留为别名）
+public struct Message: Sendable, Equatable {
+    public var messageId: String
+    public var localId: String
+    public var conversationId: String
+    public var conversationType: ConversationType
+    public var from: String
+    public var to: String
+    public var type: MessageType
+    public var text: String?
+    public var attachment: Attachment?
+    public var location: Location?
+    public var card: UserCard?
+    public var timestamp: Int
+    public var localTimestamp: Int
+    public var status: MessageStatus
+    public var direction: MessageDirection
+    public var ext: [String: String]
+
+    public init(messageId: String, localId: String, conversationId: String, conversationType: ConversationType, from: String, to: String, type: MessageType, text: String? = nil, attachment: Attachment? = nil, location: Location? = nil, card: UserCard? = nil, timestamp: Int, localTimestamp: Int, status: MessageStatus, direction: MessageDirection, ext: [String: String]) {
+        self.messageId = messageId
+        self.localId = localId
+        self.conversationId = conversationId
+        self.conversationType = conversationType
+        self.from = from
+        self.to = to
+        self.type = type
+        self.text = text
+        self.attachment = attachment
+        self.location = location
+        self.card = card
+        self.timestamp = timestamp
+        self.localTimestamp = localTimestamp
+        self.status = status
+        self.direction = direction
+        self.ext = ext
+    }
+}
+
+/// 用户资料（主键 userId）
+public struct User: Sendable, Equatable {
+    public var userId: String
+    public var nickname: String?
+    public var avatarUrl: String?
+
+    public init(userId: String, nickname: String? = nil, avatarUrl: String? = nil) {
+        self.userId = userId
+        self.nickname = nickname
+        self.avatarUrl = avatarUrl
+    }
+}
+
+/// 好友申请（主键 userId，同一人多次申请只保留最新一条）
+public struct ContactRequest: Sendable, Equatable {
+    public var userId: String
+    public var nickname: String?
+    public var avatarUrl: String?
+    public var reason: String?
+    public var timestamp: Int
+    public var status: ContactRequestStatus
+
+    public init(userId: String, nickname: String? = nil, avatarUrl: String? = nil, reason: String? = nil, timestamp: Int, status: ContactRequestStatus) {
+        self.userId = userId
+        self.nickname = nickname
+        self.avatarUrl = avatarUrl
+        self.reason = reason
+        self.timestamp = timestamp
+        self.status = status
+    }
+}
+
+/// 群组（主键 groupId）
+public struct Group: Sendable, Equatable {
+    public var groupId: String
+    public var name: String?
+    public var description: String?
+    public var announcement: String?
+    public var ownerId: String?
+    public var memberCount: Int
+
+    public init(groupId: String, name: String? = nil, description: String? = nil, announcement: String? = nil, ownerId: String? = nil, memberCount: Int) {
+        self.groupId = groupId
+        self.name = name
+        self.description = description
+        self.announcement = announcement
+        self.ownerId = ownerId
+        self.memberCount = memberCount
+    }
+}
+
+/// 群成员（主键 groupId + userId）
+public struct GroupMember: Sendable, Equatable {
+    public var groupId: String
+    public var userId: String
+    public var role: GroupMemberRole
+
+    public init(groupId: String, userId: String, role: GroupMemberRole) {
+        self.groupId = groupId
+        self.userId = userId
+        self.role = role
+    }
+}
+
 /// 位置，坐标使用 GCJ-02
-public struct Location {
+public struct Location: Sendable, Equatable {
     public var latitude: Double
     public var longitude: Double
     public var name: String?
@@ -51,8 +218,33 @@ public struct Location {
     }
 }
 
+/// 消息附件（图片、语音、视频、文件），按消息类型填写需要的字段
+public struct Attachment: Sendable, Equatable {
+    public var remoteUrl: String?
+    public var localPath: String?
+    public var thumbnailUrl: String?
+    public var fileName: String?
+    public var mimeType: String?
+    public var sizeBytes: Int?
+    public var width: Int?
+    public var height: Int?
+    public var durationMs: Int?
+
+    public init(remoteUrl: String? = nil, localPath: String? = nil, thumbnailUrl: String? = nil, fileName: String? = nil, mimeType: String? = nil, sizeBytes: Int? = nil, width: Int? = nil, height: Int? = nil, durationMs: Int? = nil) {
+        self.remoteUrl = remoteUrl
+        self.localPath = localPath
+        self.thumbnailUrl = thumbnailUrl
+        self.fileName = fileName
+        self.mimeType = mimeType
+        self.sizeBytes = sizeBytes
+        self.width = width
+        self.height = height
+        self.durationMs = durationMs
+    }
+}
+
 /// 选择或录制得到的本地文件
-public struct MediaFile {
+public struct MediaFile: Sendable, Equatable {
     public var localPath: String
     public var mimeType: String?
     public var fileName: String?
@@ -73,7 +265,7 @@ public struct MediaFile {
 }
 
 /// 名片消息内容（自定义消息 userCard）
-public struct UserCard {
+public struct UserCard: Sendable, Equatable {
     public var userId: String
     public var nickname: String?
     public var avatarUrl: String?
@@ -86,7 +278,7 @@ public struct UserCard {
 }
 
 /// auth.login 的输入
-public struct AuthLoginInput {
+public struct AuthLoginInput: Sendable, Equatable {
     public var userId: String
 
     public init(userId: String) {
@@ -95,7 +287,7 @@ public struct AuthLoginInput {
 }
 
 /// conversation.loadList 的输入
-public struct ConversationLoadListInput {
+public struct ConversationLoadListInput: Sendable, Equatable {
     public var cursor: String?
 
     public init(cursor: String? = nil) {
@@ -104,7 +296,7 @@ public struct ConversationLoadListInput {
 }
 
 /// conversation.loadList 的输出
-public struct ConversationLoadListOutput {
+public struct ConversationLoadListOutput: Sendable, Equatable {
     public var items: [Conversation]
     public var nextCursor: String?
 
@@ -115,7 +307,7 @@ public struct ConversationLoadListOutput {
 }
 
 /// conversation.delete 的输入
-public struct ConversationDeleteInput {
+public struct ConversationDeleteInput: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
     public var deleteMessages: Bool
@@ -127,8 +319,19 @@ public struct ConversationDeleteInput {
     }
 }
 
+/// conversation.clearMessages 的输入
+public struct ConversationClearMessagesInput: Sendable, Equatable {
+    public var conversationId: String
+    public var type: ConversationType
+
+    public init(conversationId: String, type: ConversationType) {
+        self.conversationId = conversationId
+        self.type = type
+    }
+}
+
 /// conversation.markRead 的输入
-public struct ConversationMarkReadInput {
+public struct ConversationMarkReadInput: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
 
@@ -139,7 +342,7 @@ public struct ConversationMarkReadInput {
 }
 
 /// conversation.setPinned 的输入
-public struct ConversationSetPinnedInput {
+public struct ConversationSetPinnedInput: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
     public var pinned: Bool
@@ -152,7 +355,7 @@ public struct ConversationSetPinnedInput {
 }
 
 /// conversation.setMuted 的输入
-public struct ConversationSetMutedInput {
+public struct ConversationSetMutedInput: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
     public var muted: Bool
@@ -165,7 +368,7 @@ public struct ConversationSetMutedInput {
 }
 
 /// message.send 的输入
-public struct MessageSendInput {
+public struct MessageSendInput: Sendable, Equatable {
     public var message: Message
 
     public init(message: Message) {
@@ -174,7 +377,7 @@ public struct MessageSendInput {
 }
 
 /// message.send 的输出
-public struct MessageSendOutput {
+public struct MessageSendOutput: Sendable, Equatable {
     public var message: Message
 
     public init(message: Message) {
@@ -183,7 +386,7 @@ public struct MessageSendOutput {
 }
 
 /// message.resend 的输入
-public struct MessageResendInput {
+public struct MessageResendInput: Sendable, Equatable {
     public var messageId: String
 
     public init(messageId: String) {
@@ -192,7 +395,7 @@ public struct MessageResendInput {
 }
 
 /// message.resend 的输出
-public struct MessageResendOutput {
+public struct MessageResendOutput: Sendable, Equatable {
     public var message: Message
 
     public init(message: Message) {
@@ -201,7 +404,7 @@ public struct MessageResendOutput {
 }
 
 /// message.loadHistory 的输入
-public struct MessageLoadHistoryInput {
+public struct MessageLoadHistoryInput: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
     public var beforeMessageId: String?
@@ -216,7 +419,7 @@ public struct MessageLoadHistoryInput {
 }
 
 /// message.loadHistory 的输出
-public struct MessageLoadHistoryOutput {
+public struct MessageLoadHistoryOutput: Sendable, Equatable {
     public var items: [Message]
 
     public init(items: [Message]) {
@@ -225,7 +428,7 @@ public struct MessageLoadHistoryOutput {
 }
 
 /// message.recall 的输入
-public struct MessageRecallInput {
+public struct MessageRecallInput: Sendable, Equatable {
     public var messageId: String
 
     public init(messageId: String) {
@@ -234,7 +437,7 @@ public struct MessageRecallInput {
 }
 
 /// message.delete 的输入
-public struct MessageDeleteInput {
+public struct MessageDeleteInput: Sendable, Equatable {
     public var messageId: String
 
     public init(messageId: String) {
@@ -243,7 +446,7 @@ public struct MessageDeleteInput {
 }
 
 /// message.sendReadAck 的输入
-public struct MessageSendReadAckInput {
+public struct MessageSendReadAckInput: Sendable, Equatable {
     public var conversationId: String
     public var messageId: String
 
@@ -254,7 +457,7 @@ public struct MessageSendReadAckInput {
 }
 
 /// message.downloadAttachment 的输入
-public struct MessageDownloadAttachmentInput {
+public struct MessageDownloadAttachmentInput: Sendable, Equatable {
     public var messageId: String
 
     public init(messageId: String) {
@@ -263,7 +466,7 @@ public struct MessageDownloadAttachmentInput {
 }
 
 /// message.downloadAttachment 的输出
-public struct MessageDownloadAttachmentOutput {
+public struct MessageDownloadAttachmentOutput: Sendable, Equatable {
     public var localPath: String
 
     public init(localPath: String) {
@@ -272,7 +475,7 @@ public struct MessageDownloadAttachmentOutput {
 }
 
 /// contact.loadList 的输出
-public struct ContactLoadListOutput {
+public struct ContactLoadListOutput: Sendable, Equatable {
     public var items: [User]
 
     public init(items: [User]) {
@@ -281,7 +484,7 @@ public struct ContactLoadListOutput {
 }
 
 /// contact.searchUser 的输入
-public struct ContactSearchUserInput {
+public struct ContactSearchUserInput: Sendable, Equatable {
     public var keyword: String
 
     public init(keyword: String) {
@@ -290,7 +493,7 @@ public struct ContactSearchUserInput {
 }
 
 /// contact.searchUser 的输出
-public struct ContactSearchUserOutput {
+public struct ContactSearchUserOutput: Sendable, Equatable {
     public var items: [User]
 
     public init(items: [User]) {
@@ -299,7 +502,7 @@ public struct ContactSearchUserOutput {
 }
 
 /// contact.sendRequest 的输入
-public struct ContactSendRequestInput {
+public struct ContactSendRequestInput: Sendable, Equatable {
     public var userId: String
     public var reason: String?
 
@@ -310,7 +513,7 @@ public struct ContactSendRequestInput {
 }
 
 /// contact.loadRequests 的输出
-public struct ContactLoadRequestsOutput {
+public struct ContactLoadRequestsOutput: Sendable, Equatable {
     public var items: [ContactRequest]
 
     public init(items: [ContactRequest]) {
@@ -319,7 +522,7 @@ public struct ContactLoadRequestsOutput {
 }
 
 /// contact.acceptRequest 的输入
-public struct ContactAcceptRequestInput {
+public struct ContactAcceptRequestInput: Sendable, Equatable {
     public var userId: String
 
     public init(userId: String) {
@@ -328,7 +531,7 @@ public struct ContactAcceptRequestInput {
 }
 
 /// contact.declineRequest 的输入
-public struct ContactDeclineRequestInput {
+public struct ContactDeclineRequestInput: Sendable, Equatable {
     public var userId: String
 
     public init(userId: String) {
@@ -337,7 +540,7 @@ public struct ContactDeclineRequestInput {
 }
 
 /// contact.remove 的输入
-public struct ContactRemoveInput {
+public struct ContactRemoveInput: Sendable, Equatable {
     public var userId: String
 
     public init(userId: String) {
@@ -346,7 +549,7 @@ public struct ContactRemoveInput {
 }
 
 /// group.loadJoined 的输入
-public struct GroupLoadJoinedInput {
+public struct GroupLoadJoinedInput: Sendable, Equatable {
     public var cursor: String?
 
     public init(cursor: String? = nil) {
@@ -355,7 +558,7 @@ public struct GroupLoadJoinedInput {
 }
 
 /// group.loadJoined 的输出
-public struct GroupLoadJoinedOutput {
+public struct GroupLoadJoinedOutput: Sendable, Equatable {
     public var items: [Group]
     public var nextCursor: String?
 
@@ -366,7 +569,7 @@ public struct GroupLoadJoinedOutput {
 }
 
 /// group.fetchInfo 的输入
-public struct GroupFetchInfoInput {
+public struct GroupFetchInfoInput: Sendable, Equatable {
     public var groupId: String
 
     public init(groupId: String) {
@@ -375,7 +578,7 @@ public struct GroupFetchInfoInput {
 }
 
 /// group.fetchInfo 的输出
-public struct GroupFetchInfoOutput {
+public struct GroupFetchInfoOutput: Sendable, Equatable {
     public var group: Group
 
     public init(group: Group) {
@@ -384,7 +587,7 @@ public struct GroupFetchInfoOutput {
 }
 
 /// group.create 的输入
-public struct GroupCreateInput {
+public struct GroupCreateInput: Sendable, Equatable {
     public var name: String
     public var description: String?
     public var memberIds: [String]
@@ -399,7 +602,7 @@ public struct GroupCreateInput {
 }
 
 /// group.create 的输出
-public struct GroupCreateOutput {
+public struct GroupCreateOutput: Sendable, Equatable {
     public var groupId: String
 
     public init(groupId: String) {
@@ -408,20 +611,22 @@ public struct GroupCreateOutput {
 }
 
 /// group.updateInfo 的输入
-public struct GroupUpdateInfoInput {
+public struct GroupUpdateInfoInput: Sendable, Equatable {
     public var groupId: String
     public var name: String?
     public var description: String?
+    public var announcement: String?
 
-    public init(groupId: String, name: String? = nil, description: String? = nil) {
+    public init(groupId: String, name: String? = nil, description: String? = nil, announcement: String? = nil) {
         self.groupId = groupId
         self.name = name
         self.description = description
+        self.announcement = announcement
     }
 }
 
 /// group.loadMembers 的输入
-public struct GroupLoadMembersInput {
+public struct GroupLoadMembersInput: Sendable, Equatable {
     public var groupId: String
     public var cursor: String?
 
@@ -432,7 +637,7 @@ public struct GroupLoadMembersInput {
 }
 
 /// group.loadMembers 的输出
-public struct GroupLoadMembersOutput {
+public struct GroupLoadMembersOutput: Sendable, Equatable {
     public var items: [GroupMember]
     public var nextCursor: String?
 
@@ -443,7 +648,7 @@ public struct GroupLoadMembersOutput {
 }
 
 /// group.addMembers 的输入
-public struct GroupAddMembersInput {
+public struct GroupAddMembersInput: Sendable, Equatable {
     public var groupId: String
     public var userIds: [String]
 
@@ -454,7 +659,7 @@ public struct GroupAddMembersInput {
 }
 
 /// group.removeMembers 的输入
-public struct GroupRemoveMembersInput {
+public struct GroupRemoveMembersInput: Sendable, Equatable {
     public var groupId: String
     public var userIds: [String]
 
@@ -464,8 +669,21 @@ public struct GroupRemoveMembersInput {
     }
 }
 
+/// group.setAdmin 的输入
+public struct GroupSetAdminInput: Sendable, Equatable {
+    public var groupId: String
+    public var userId: String
+    public var admin: Bool
+
+    public init(groupId: String, userId: String, admin: Bool) {
+        self.groupId = groupId
+        self.userId = userId
+        self.admin = admin
+    }
+}
+
 /// group.leave 的输入
-public struct GroupLeaveInput {
+public struct GroupLeaveInput: Sendable, Equatable {
     public var groupId: String
 
     public init(groupId: String) {
@@ -474,7 +692,7 @@ public struct GroupLeaveInput {
 }
 
 /// group.destroy 的输入
-public struct GroupDestroyInput {
+public struct GroupDestroyInput: Sendable, Equatable {
     public var groupId: String
 
     public init(groupId: String) {
@@ -483,7 +701,7 @@ public struct GroupDestroyInput {
 }
 
 /// group.transferOwner 的输入
-public struct GroupTransferOwnerInput {
+public struct GroupTransferOwnerInput: Sendable, Equatable {
     public var groupId: String
     public var newOwnerId: String
 
@@ -494,7 +712,7 @@ public struct GroupTransferOwnerInput {
 }
 
 /// members.select 的输入
-public struct MembersSelectInput {
+public struct MembersSelectInput: Sendable, Equatable {
     public var source: CandidateSource
     public var groupId: String?
     public var preselected: [String]
@@ -513,7 +731,7 @@ public struct MembersSelectInput {
 }
 
 /// members.select 的输出
-public struct MembersSelectOutput {
+public struct MembersSelectOutput: Sendable, Equatable {
     public var userIds: [String]
 
     public init(userIds: [String]) {
@@ -522,7 +740,7 @@ public struct MembersSelectOutput {
 }
 
 /// contact.pick 的输入
-public struct ContactPickInput {
+public struct ContactPickInput: Sendable, Equatable {
     public var source: CandidateSource
     public var groupId: String?
 
@@ -533,7 +751,7 @@ public struct ContactPickInput {
 }
 
 /// contact.pick 的输出
-public struct ContactPickOutput {
+public struct ContactPickOutput: Sendable, Equatable {
     public var userId: String
 
     public init(userId: String) {
@@ -542,7 +760,7 @@ public struct ContactPickOutput {
 }
 
 /// media.pickImage 的输入
-public struct MediaPickImageInput {
+public struct MediaPickImageInput: Sendable, Equatable {
     public var maxCount: Int
 
     public init(maxCount: Int) {
@@ -551,7 +769,7 @@ public struct MediaPickImageInput {
 }
 
 /// media.pickImage 的输出
-public struct MediaPickImageOutput {
+public struct MediaPickImageOutput: Sendable, Equatable {
     public var files: [MediaFile]
 
     public init(files: [MediaFile]) {
@@ -560,7 +778,7 @@ public struct MediaPickImageOutput {
 }
 
 /// media.pickVideo 的输出
-public struct MediaPickVideoOutput {
+public struct MediaPickVideoOutput: Sendable, Equatable {
     public var file: MediaFile
 
     public init(file: MediaFile) {
@@ -569,7 +787,7 @@ public struct MediaPickVideoOutput {
 }
 
 /// media.capture 的输入
-public struct MediaCaptureInput {
+public struct MediaCaptureInput: Sendable, Equatable {
     public var mode: CaptureMode
 
     public init(mode: CaptureMode) {
@@ -578,7 +796,7 @@ public struct MediaCaptureInput {
 }
 
 /// media.capture 的输出
-public struct MediaCaptureOutput {
+public struct MediaCaptureOutput: Sendable, Equatable {
     public var file: MediaFile
 
     public init(file: MediaFile) {
@@ -587,7 +805,7 @@ public struct MediaCaptureOutput {
 }
 
 /// file.pick 的输出
-public struct FilePickOutput {
+public struct FilePickOutput: Sendable, Equatable {
     public var file: MediaFile
 
     public init(file: MediaFile) {
@@ -596,7 +814,7 @@ public struct FilePickOutput {
 }
 
 /// location.pick 的输出
-public struct LocationPickOutput {
+public struct LocationPickOutput: Sendable, Equatable {
     public var location: Location
 
     public init(location: Location) {
@@ -605,7 +823,7 @@ public struct LocationPickOutput {
 }
 
 /// location.view 的输入
-public struct LocationViewInput {
+public struct LocationViewInput: Sendable, Equatable {
     public var location: Location
     public var messageId: String
 
@@ -616,7 +834,7 @@ public struct LocationViewInput {
 }
 
 /// voice.record 的输入
-public struct VoiceRecordInput {
+public struct VoiceRecordInput: Sendable, Equatable {
     public var maxDurationMs: Int
 
     public init(maxDurationMs: Int) {
@@ -625,7 +843,7 @@ public struct VoiceRecordInput {
 }
 
 /// voice.record 的输出
-public struct VoiceRecordOutput {
+public struct VoiceRecordOutput: Sendable, Equatable {
     public var file: MediaFile
 
     public init(file: MediaFile) {
@@ -634,7 +852,7 @@ public struct VoiceRecordOutput {
 }
 
 /// dialog.confirm 的输入
-public struct DialogConfirmInput {
+public struct DialogConfirmInput: Sendable, Equatable {
     public var title: String
     public var message: String?
     public var confirmText: String?
@@ -649,7 +867,7 @@ public struct DialogConfirmInput {
 }
 
 /// dialog.confirm 的输出
-public struct DialogConfirmOutput {
+public struct DialogConfirmOutput: Sendable, Equatable {
     public var confirmed: Bool
 
     public init(confirmed: Bool) {
@@ -658,7 +876,7 @@ public struct DialogConfirmOutput {
 }
 
 /// contact.addFlow 的输入
-public struct ContactAddFlowInput {
+public struct ContactAddFlowInput: Sendable, Equatable {
     public var userId: String
 
     public init(userId: String) {
@@ -666,19 +884,21 @@ public struct ContactAddFlowInput {
     }
 }
 
-/// contact.addFlow 的会话数据（ctx.data）
-public struct ContactAddFlowData {
+/// contact.addFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+public struct ContactAddFlowData: Sendable, Equatable {
     public var userId: String
     public var reason: String?
+    public var extra: [String: String]?
 
-    public init(userId: String, reason: String? = nil) {
+    public init(userId: String, reason: String? = nil, extra: [String: String]? = nil) {
         self.userId = userId
         self.reason = reason
+        self.extra = extra
     }
 }
 
 /// contact.removeFlow 的输入
-public struct ContactRemoveFlowInput {
+public struct ContactRemoveFlowInput: Sendable, Equatable {
     public var userId: String
 
     public init(userId: String) {
@@ -686,17 +906,19 @@ public struct ContactRemoveFlowInput {
     }
 }
 
-/// contact.removeFlow 的会话数据（ctx.data）
-public struct ContactRemoveFlowData {
+/// contact.removeFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+public struct ContactRemoveFlowData: Sendable, Equatable {
     public var userId: String
+    public var extra: [String: String]?
 
-    public init(userId: String) {
+    public init(userId: String, extra: [String: String]? = nil) {
         self.userId = userId
+        self.extra = extra
     }
 }
 
 /// conversation.deleteFlow 的输入
-public struct ConversationDeleteFlowInput {
+public struct ConversationDeleteFlowInput: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
 
@@ -706,36 +928,40 @@ public struct ConversationDeleteFlowInput {
     }
 }
 
-/// conversation.deleteFlow 的会话数据（ctx.data）
-public struct ConversationDeleteFlowData {
+/// conversation.deleteFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+public struct ConversationDeleteFlowData: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
+    public var extra: [String: String]?
 
-    public init(conversationId: String, type: ConversationType) {
+    public init(conversationId: String, type: ConversationType, extra: [String: String]? = nil) {
         self.conversationId = conversationId
         self.type = type
+        self.extra = extra
     }
 }
 
-/// group.createFlow 的会话数据（ctx.data）
-public struct GroupCreateFlowData {
+/// group.createFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+public struct GroupCreateFlowData: Sendable, Equatable {
     public var memberIds: [String]
     public var name: String?
     public var description: String?
     public var allowMemberInvite: Bool
     public var groupId: String?
+    public var extra: [String: String]?
 
-    public init(memberIds: [String], name: String? = nil, description: String? = nil, allowMemberInvite: Bool, groupId: String? = nil) {
+    public init(memberIds: [String], name: String? = nil, description: String? = nil, allowMemberInvite: Bool, groupId: String? = nil, extra: [String: String]? = nil) {
         self.memberIds = memberIds
         self.name = name
         self.description = description
         self.allowMemberInvite = allowMemberInvite
         self.groupId = groupId
+        self.extra = extra
     }
 }
 
 /// group.createFlow 的输出
-public struct GroupCreateFlowOutput {
+public struct GroupCreateFlowOutput: Sendable, Equatable {
     public var groupId: String
 
     public init(groupId: String) {
@@ -744,7 +970,7 @@ public struct GroupCreateFlowOutput {
 }
 
 /// group.inviteFlow 的输入
-public struct GroupInviteFlowInput {
+public struct GroupInviteFlowInput: Sendable, Equatable {
     public var groupId: String
 
     public init(groupId: String) {
@@ -752,19 +978,21 @@ public struct GroupInviteFlowInput {
     }
 }
 
-/// group.inviteFlow 的会话数据（ctx.data）
-public struct GroupInviteFlowData {
+/// group.inviteFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+public struct GroupInviteFlowData: Sendable, Equatable {
     public var groupId: String
     public var userIds: [String]
+    public var extra: [String: String]?
 
-    public init(groupId: String, userIds: [String]) {
+    public init(groupId: String, userIds: [String], extra: [String: String]? = nil) {
         self.groupId = groupId
         self.userIds = userIds
+        self.extra = extra
     }
 }
 
 /// group.kickFlow 的输入
-public struct GroupKickFlowInput {
+public struct GroupKickFlowInput: Sendable, Equatable {
     public var groupId: String
 
     public init(groupId: String) {
@@ -772,19 +1000,21 @@ public struct GroupKickFlowInput {
     }
 }
 
-/// group.kickFlow 的会话数据（ctx.data）
-public struct GroupKickFlowData {
+/// group.kickFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+public struct GroupKickFlowData: Sendable, Equatable {
     public var groupId: String
     public var userIds: [String]
+    public var extra: [String: String]?
 
-    public init(groupId: String, userIds: [String]) {
+    public init(groupId: String, userIds: [String], extra: [String: String]? = nil) {
         self.groupId = groupId
         self.userIds = userIds
+        self.extra = extra
     }
 }
 
 /// group.leaveFlow 的输入
-public struct GroupLeaveFlowInput {
+public struct GroupLeaveFlowInput: Sendable, Equatable {
     public var groupId: String
 
     public init(groupId: String) {
@@ -792,17 +1022,19 @@ public struct GroupLeaveFlowInput {
     }
 }
 
-/// group.leaveFlow 的会话数据（ctx.data）
-public struct GroupLeaveFlowData {
+/// group.leaveFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+public struct GroupLeaveFlowData: Sendable, Equatable {
     public var groupId: String
+    public var extra: [String: String]?
 
-    public init(groupId: String) {
+    public init(groupId: String, extra: [String: String]? = nil) {
         self.groupId = groupId
+        self.extra = extra
     }
 }
 
 /// group.destroyFlow 的输入
-public struct GroupDestroyFlowInput {
+public struct GroupDestroyFlowInput: Sendable, Equatable {
     public var groupId: String
 
     public init(groupId: String) {
@@ -810,17 +1042,19 @@ public struct GroupDestroyFlowInput {
     }
 }
 
-/// group.destroyFlow 的会话数据（ctx.data）
-public struct GroupDestroyFlowData {
+/// group.destroyFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+public struct GroupDestroyFlowData: Sendable, Equatable {
     public var groupId: String
+    public var extra: [String: String]?
 
-    public init(groupId: String) {
+    public init(groupId: String, extra: [String: String]? = nil) {
         self.groupId = groupId
+        self.extra = extra
     }
 }
 
 /// group.transferFlow 的输入
-public struct GroupTransferFlowInput {
+public struct GroupTransferFlowInput: Sendable, Equatable {
     public var groupId: String
 
     public init(groupId: String) {
@@ -828,19 +1062,21 @@ public struct GroupTransferFlowInput {
     }
 }
 
-/// group.transferFlow 的会话数据（ctx.data）
-public struct GroupTransferFlowData {
+/// group.transferFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+public struct GroupTransferFlowData: Sendable, Equatable {
     public var groupId: String
     public var newOwnerId: String?
+    public var extra: [String: String]?
 
-    public init(groupId: String, newOwnerId: String? = nil) {
+    public init(groupId: String, newOwnerId: String? = nil, extra: [String: String]? = nil) {
         self.groupId = groupId
         self.newOwnerId = newOwnerId
+        self.extra = extra
     }
 }
 
 /// message.sendImageFlow 的输入
-public struct MessageSendImageFlowInput {
+public struct MessageSendImageFlowInput: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
 
@@ -850,21 +1086,23 @@ public struct MessageSendImageFlowInput {
     }
 }
 
-/// message.sendImageFlow 的会话数据（ctx.data）
-public struct MessageSendImageFlowData {
+/// message.sendImageFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+public struct MessageSendImageFlowData: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
     public var files: [MediaFile]
+    public var extra: [String: String]?
 
-    public init(conversationId: String, type: ConversationType, files: [MediaFile]) {
+    public init(conversationId: String, type: ConversationType, files: [MediaFile], extra: [String: String]? = nil) {
         self.conversationId = conversationId
         self.type = type
         self.files = files
+        self.extra = extra
     }
 }
 
 /// message.sendVideoFlow 的输入
-public struct MessageSendVideoFlowInput {
+public struct MessageSendVideoFlowInput: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
 
@@ -874,21 +1112,23 @@ public struct MessageSendVideoFlowInput {
     }
 }
 
-/// message.sendVideoFlow 的会话数据（ctx.data）
-public struct MessageSendVideoFlowData {
+/// message.sendVideoFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+public struct MessageSendVideoFlowData: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
     public var file: MediaFile?
+    public var extra: [String: String]?
 
-    public init(conversationId: String, type: ConversationType, file: MediaFile? = nil) {
+    public init(conversationId: String, type: ConversationType, file: MediaFile? = nil, extra: [String: String]? = nil) {
         self.conversationId = conversationId
         self.type = type
         self.file = file
+        self.extra = extra
     }
 }
 
 /// message.sendCaptureFlow 的输入
-public struct MessageSendCaptureFlowInput {
+public struct MessageSendCaptureFlowInput: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
 
@@ -898,21 +1138,23 @@ public struct MessageSendCaptureFlowInput {
     }
 }
 
-/// message.sendCaptureFlow 的会话数据（ctx.data）
-public struct MessageSendCaptureFlowData {
+/// message.sendCaptureFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+public struct MessageSendCaptureFlowData: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
     public var file: MediaFile?
+    public var extra: [String: String]?
 
-    public init(conversationId: String, type: ConversationType, file: MediaFile? = nil) {
+    public init(conversationId: String, type: ConversationType, file: MediaFile? = nil, extra: [String: String]? = nil) {
         self.conversationId = conversationId
         self.type = type
         self.file = file
+        self.extra = extra
     }
 }
 
 /// message.sendFileFlow 的输入
-public struct MessageSendFileFlowInput {
+public struct MessageSendFileFlowInput: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
 
@@ -922,21 +1164,23 @@ public struct MessageSendFileFlowInput {
     }
 }
 
-/// message.sendFileFlow 的会话数据（ctx.data）
-public struct MessageSendFileFlowData {
+/// message.sendFileFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+public struct MessageSendFileFlowData: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
     public var file: MediaFile?
+    public var extra: [String: String]?
 
-    public init(conversationId: String, type: ConversationType, file: MediaFile? = nil) {
+    public init(conversationId: String, type: ConversationType, file: MediaFile? = nil, extra: [String: String]? = nil) {
         self.conversationId = conversationId
         self.type = type
         self.file = file
+        self.extra = extra
     }
 }
 
 /// message.sendLocationFlow 的输入
-public struct MessageSendLocationFlowInput {
+public struct MessageSendLocationFlowInput: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
 
@@ -946,21 +1190,23 @@ public struct MessageSendLocationFlowInput {
     }
 }
 
-/// message.sendLocationFlow 的会话数据（ctx.data）
-public struct MessageSendLocationFlowData {
+/// message.sendLocationFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+public struct MessageSendLocationFlowData: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
     public var location: Location?
+    public var extra: [String: String]?
 
-    public init(conversationId: String, type: ConversationType, location: Location? = nil) {
+    public init(conversationId: String, type: ConversationType, location: Location? = nil, extra: [String: String]? = nil) {
         self.conversationId = conversationId
         self.type = type
         self.location = location
+        self.extra = extra
     }
 }
 
 /// message.sendCardFlow 的输入
-public struct MessageSendCardFlowInput {
+public struct MessageSendCardFlowInput: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
 
@@ -970,21 +1216,23 @@ public struct MessageSendCardFlowInput {
     }
 }
 
-/// message.sendCardFlow 的会话数据（ctx.data）
-public struct MessageSendCardFlowData {
+/// message.sendCardFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+public struct MessageSendCardFlowData: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
     public var userId: String?
+    public var extra: [String: String]?
 
-    public init(conversationId: String, type: ConversationType, userId: String? = nil) {
+    public init(conversationId: String, type: ConversationType, userId: String? = nil, extra: [String: String]? = nil) {
         self.conversationId = conversationId
         self.type = type
         self.userId = userId
+        self.extra = extra
     }
 }
 
 /// message.sendVoiceFlow 的输入
-public struct MessageSendVoiceFlowInput {
+public struct MessageSendVoiceFlowInput: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
 
@@ -994,21 +1242,23 @@ public struct MessageSendVoiceFlowInput {
     }
 }
 
-/// message.sendVoiceFlow 的会话数据（ctx.data）
-public struct MessageSendVoiceFlowData {
+/// message.sendVoiceFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+public struct MessageSendVoiceFlowData: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
     public var file: MediaFile?
+    public var extra: [String: String]?
 
-    public init(conversationId: String, type: ConversationType, file: MediaFile? = nil) {
+    public init(conversationId: String, type: ConversationType, file: MediaFile? = nil, extra: [String: String]? = nil) {
         self.conversationId = conversationId
         self.type = type
         self.file = file
+        self.extra = extra
     }
 }
 
 /// message.recallFlow 的输入
-public struct MessageRecallFlowInput {
+public struct MessageRecallFlowInput: Sendable, Equatable {
     public var messageId: String
 
     public init(messageId: String) {
@@ -1016,17 +1266,19 @@ public struct MessageRecallFlowInput {
     }
 }
 
-/// message.recallFlow 的会话数据（ctx.data）
-public struct MessageRecallFlowData {
+/// message.recallFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+public struct MessageRecallFlowData: Sendable, Equatable {
     public var messageId: String
+    public var extra: [String: String]?
 
-    public init(messageId: String) {
+    public init(messageId: String, extra: [String: String]? = nil) {
         self.messageId = messageId
+        self.extra = extra
     }
 }
 
 /// conversation.tap 的载荷
-public struct ConversationTapPayload {
+public struct ConversationTapPayload: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
 
@@ -1037,7 +1289,7 @@ public struct ConversationTapPayload {
 }
 
 /// conversation.longPress 的载荷
-public struct ConversationLongPressPayload {
+public struct ConversationLongPressPayload: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
 
@@ -1048,7 +1300,7 @@ public struct ConversationLongPressPayload {
 }
 
 /// contact.tap 的载荷
-public struct ContactTapPayload {
+public struct ContactTapPayload: Sendable, Equatable {
     public var userId: String
 
     public init(userId: String) {
@@ -1057,7 +1309,7 @@ public struct ContactTapPayload {
 }
 
 /// contactRequest.tap 的载荷
-public struct ContactRequestTapPayload {
+public struct ContactRequestTapPayload: Sendable, Equatable {
     public var userId: String
 
     public init(userId: String) {
@@ -1066,7 +1318,29 @@ public struct ContactRequestTapPayload {
 }
 
 /// groupMember.tap 的载荷
-public struct GroupMemberTapPayload {
+public struct GroupMemberTapPayload: Sendable, Equatable {
+    public var groupId: String
+    public var userId: String
+
+    public init(groupId: String, userId: String) {
+        self.groupId = groupId
+        self.userId = userId
+    }
+}
+
+/// groupMember.longPress 的载荷
+public struct GroupMemberLongPressPayload: Sendable, Equatable {
+    public var groupId: String
+    public var userId: String
+
+    public init(groupId: String, userId: String) {
+        self.groupId = groupId
+        self.userId = userId
+    }
+}
+
+/// groupMember.viewProfile 的载荷
+public struct GroupMemberViewProfilePayload: Sendable, Equatable {
     public var groupId: String
     public var userId: String
 
@@ -1077,7 +1351,7 @@ public struct GroupMemberTapPayload {
 }
 
 /// message.avatarTap 的载荷
-public struct MessageAvatarTapPayload {
+public struct MessageAvatarTapPayload: Sendable, Equatable {
     public var conversationId: String
     public var userId: String
 
@@ -1088,7 +1362,7 @@ public struct MessageAvatarTapPayload {
 }
 
 /// message.tap 的载荷
-public struct MessageTapPayload {
+public struct MessageTapPayload: Sendable, Equatable {
     public var messageId: String
 
     public init(messageId: String) {
@@ -1097,7 +1371,7 @@ public struct MessageTapPayload {
 }
 
 /// message.longPress 的载荷
-public struct MessageLongPressPayload {
+public struct MessageLongPressPayload: Sendable, Equatable {
     public var messageId: String
 
     public init(messageId: String) {
@@ -1106,7 +1380,7 @@ public struct MessageLongPressPayload {
 }
 
 /// chat.infoTap 的载荷
-public struct ChatInfoTapPayload {
+public struct ChatInfoTapPayload: Sendable, Equatable {
     public var conversationId: String
     public var type: ConversationType
 
@@ -1117,7 +1391,7 @@ public struct ChatInfoTapPayload {
 }
 
 /// userProfile.addContact 的载荷
-public struct UserProfileAddContactPayload {
+public struct UserProfileAddContactPayload: Sendable, Equatable {
     public var userId: String
 
     public init(userId: String) {
@@ -1126,7 +1400,7 @@ public struct UserProfileAddContactPayload {
 }
 
 /// userProfile.sendMessage 的载荷
-public struct UserProfileSendMessagePayload {
+public struct UserProfileSendMessagePayload: Sendable, Equatable {
     public var userId: String
 
     public init(userId: String) {
@@ -1135,7 +1409,7 @@ public struct UserProfileSendMessagePayload {
 }
 
 /// groupDetail.membersTap 的载荷
-public struct GroupDetailMembersTapPayload {
+public struct GroupDetailMembersTapPayload: Sendable, Equatable {
     public var groupId: String
 
     public init(groupId: String) {
@@ -1144,7 +1418,7 @@ public struct GroupDetailMembersTapPayload {
 }
 
 /// composer.plusAction 的载荷
-public struct ComposerPlusActionPayload {
+public struct ComposerPlusActionPayload: Sendable, Equatable {
     public var actionId: String
     public var conversationId: String
     public var type: ConversationType
@@ -1156,8 +1430,17 @@ public struct ComposerPlusActionPayload {
     }
 }
 
+/// newChat.contactTap 的载荷
+public struct NewChatContactTapPayload: Sendable, Equatable {
+    public var userId: String
+
+    public init(userId: String) {
+        self.userId = userId
+    }
+}
+
 /// flow.completed 的载荷
-public struct FlowCompletedPayload {
+public struct FlowCompletedPayload: Sendable, Equatable {
     public var flow: String
     public var sessionId: String
 
@@ -1168,7 +1451,7 @@ public struct FlowCompletedPayload {
 }
 
 /// flow.cancelled 的载荷
-public struct FlowCancelledPayload {
+public struct FlowCancelledPayload: Sendable, Equatable {
     public var flow: String
     public var sessionId: String
 
@@ -1179,7 +1462,7 @@ public struct FlowCancelledPayload {
 }
 
 /// flow.failed 的载荷
-public struct FlowFailedPayload {
+public struct FlowFailedPayload: Sendable, Equatable {
     public var flow: String
     public var sessionId: String
     public var errorCode: String
@@ -1194,7 +1477,7 @@ public struct FlowFailedPayload {
 }
 
 /// op.started 的载荷
-public struct OpStartedPayload {
+public struct OpStartedPayload: Sendable, Equatable {
     public var op: String
 
     public init(op: String) {
@@ -1203,7 +1486,7 @@ public struct OpStartedPayload {
 }
 
 /// op.finished 的载荷
-public struct OpFinishedPayload {
+public struct OpFinishedPayload: Sendable, Equatable {
     public var op: String
     public var errorCode: String?
 
@@ -1214,7 +1497,7 @@ public struct OpFinishedPayload {
 }
 
 /// feature.unavailable 的载荷
-public struct FeatureUnavailablePayload {
+public struct FeatureUnavailablePayload: Sendable, Equatable {
     public var feature: String
 
     public init(feature: String) {
@@ -1223,7 +1506,7 @@ public struct FeatureUnavailablePayload {
 }
 
 /// feature.custom 的载荷
-public struct FeatureCustomPayload {
+public struct FeatureCustomPayload: Sendable, Equatable {
     public var actionId: String
 
     public init(actionId: String) {
@@ -1232,7 +1515,7 @@ public struct FeatureCustomPayload {
 }
 
 /// permission.denied 的载荷
-public struct PermissionDeniedPayload {
+public struct PermissionDeniedPayload: Sendable, Equatable {
     public var permission: PermissionKind
 
     public init(permission: PermissionKind) {
@@ -1241,7 +1524,7 @@ public struct PermissionDeniedPayload {
 }
 
 /// feedback 的载荷
-public struct FeedbackPayload {
+public struct FeedbackPayload: Sendable, Equatable {
     public var kind: String
     public var messageKey: String
 
@@ -1252,7 +1535,7 @@ public struct FeedbackPayload {
 }
 
 /// connection.changed 的载荷
-public struct ConnectionChangedPayload {
+public struct ConnectionChangedPayload: Sendable, Equatable {
     public var state: ConnectionState
 
     public init(state: ConnectionState) {
@@ -1265,6 +1548,7 @@ public enum Ops {
     public static let authLogout = Op<Void, Void>("auth.logout")
     public static let conversationLoadList = Op<ConversationLoadListInput, ConversationLoadListOutput>("conversation.loadList")
     public static let conversationDelete = Op<ConversationDeleteInput, Void>("conversation.delete")
+    public static let conversationClearMessages = Op<ConversationClearMessagesInput, Void>("conversation.clearMessages")
     public static let conversationMarkRead = Op<ConversationMarkReadInput, Void>("conversation.markRead")
     public static let conversationSetPinned = Op<ConversationSetPinnedInput, Void>("conversation.setPinned")
     public static let conversationSetMuted = Op<ConversationSetMutedInput, Void>("conversation.setMuted")
@@ -1289,6 +1573,7 @@ public enum Ops {
     public static let groupLoadMembers = Op<GroupLoadMembersInput, GroupLoadMembersOutput>("group.loadMembers")
     public static let groupAddMembers = Op<GroupAddMembersInput, Void>("group.addMembers")
     public static let groupRemoveMembers = Op<GroupRemoveMembersInput, Void>("group.removeMembers")
+    public static let groupSetAdmin = Op<GroupSetAdminInput, Void>("group.setAdmin")
     public static let groupLeave = Op<GroupLeaveInput, Void>("group.leave")
     public static let groupDestroy = Op<GroupDestroyInput, Void>("group.destroy")
     public static let groupTransferOwner = Op<GroupTransferOwnerInput, Void>("group.transferOwner")
@@ -1327,6 +1612,8 @@ public enum Intents {
     public static let contactTap = Intent<ContactTapPayload>("contact.tap")
     public static let contactRequestTap = Intent<ContactRequestTapPayload>("contactRequest.tap")
     public static let groupMemberTap = Intent<GroupMemberTapPayload>("groupMember.tap")
+    public static let groupMemberLongPress = Intent<GroupMemberLongPressPayload>("groupMember.longPress")
+    public static let groupMemberViewProfile = Intent<GroupMemberViewProfilePayload>("groupMember.viewProfile")
     public static let messageAvatarTap = Intent<MessageAvatarTapPayload>("message.avatarTap")
     public static let messageTap = Intent<MessageTapPayload>("message.tap")
     public static let messageLongPress = Intent<MessageLongPressPayload>("message.longPress")
@@ -1336,7 +1623,12 @@ public enum Intents {
     public static let groupDetailMembersTap = Intent<GroupDetailMembersTapPayload>("groupDetail.membersTap")
     public static let composerPlusAction = Intent<ComposerPlusActionPayload>("composer.plusAction")
     public static let contactsAddTap = Intent<Void>("contacts.addTap")
+    public static let contactListRequestsTap = Intent<Void>("contactList.requestsTap")
+    public static let contactListGroupsTap = Intent<Void>("contactList.groupsTap")
     public static let conversationsCreateGroupTap = Intent<Void>("conversations.createGroupTap")
+    public static let conversationsNewChatTap = Intent<Void>("conversations.newChatTap")
+    public static let newChatContactTap = Intent<NewChatContactTapPayload>("newChat.contactTap")
+    public static let newChatCreateGroupTap = Intent<Void>("newChat.createGroupTap")
 }
 
 public enum PageIds {
@@ -1344,6 +1636,8 @@ public enum PageIds {
     public static let conversationList = "conversationList"
     /// 聊天页（单聊、群聊）
     public static let chat = "chat"
+    /// 发起聊天：选择联系人或搜索用户 ID，可新建群聊
+    public static let newChat = "newChat"
     /// 通讯录
     public static let contactList = "contactList"
     /// 好友申请列表
@@ -1417,6 +1711,8 @@ public enum FeatureIds {
     public static let callAudio = "call.audio"
     /// 视频通话
     public static let callVideo = "call.video"
+    /// 语音转文字
+    public static let messageVoiceToText = "message.voiceToText"
 }
 
 public enum SlotIds {
@@ -1451,6 +1747,8 @@ public enum ActionListIds {
     public static let userProfileActions = "userProfile.actions"
     /// 群详情页操作
     public static let groupDetailActions = "groupDetail.actions"
+    /// 群成员操作面板
+    public static let groupMemberActions = "groupMember.actions"
 }
 
 public enum MessageTypeIds {
@@ -1481,6 +1779,31 @@ public enum BuiltinPluginIds {
     public static let media = "builtin.media"
     /// 录音、发送、语音气泡和播放
     public static let voice = "builtin.voice"
+}
+
+public enum FlowNames {
+    /// 填写申请附言后发送
+    public static let contactAddFlow = "contact.addFlow"
+    public static let contactRemoveFlow = "contact.removeFlow"
+    public static let conversationDeleteFlow = "conversation.deleteFlow"
+    /// create 调用 group.create；openChat 打开新群的聊天页
+    public static let groupCreateFlow = "group.createFlow"
+    /// 候选为联系人，排除已在群内的成员
+    public static let groupInviteFlow = "group.inviteFlow"
+    /// 候选为群成员
+    public static let groupKickFlow = "group.kickFlow"
+    public static let groupLeaveFlow = "group.leaveFlow"
+    public static let groupDestroyFlow = "group.destroyFlow"
+    public static let groupTransferFlow = "group.transferFlow"
+    public static let messageSendImageFlow = "message.sendImageFlow"
+    public static let messageSendVideoFlow = "message.sendVideoFlow"
+    /// 拍照或录像后发送
+    public static let messageSendCaptureFlow = "message.sendCaptureFlow"
+    public static let messageSendFileFlow = "message.sendFileFlow"
+    public static let messageSendLocationFlow = "message.sendLocationFlow"
+    public static let messageSendCardFlow = "message.sendCardFlow"
+    public static let messageSendVoiceFlow = "message.sendVoiceFlow"
+    public static let messageRecallFlow = "message.recallFlow"
 }
 
 public enum ContactAddFlowSteps {
@@ -1613,6 +1936,8 @@ public enum MessageLongPressActions {
     public static let reaction = "reaction"
     /// 翻译
     public static let translate = "translate"
+    /// 转文字
+    public static let voiceToText = "voiceToText"
     /// 置顶
     public static let pin = "pin"
     /// 编辑
@@ -1630,6 +1955,8 @@ public enum ConversationLongPressActions {
     public static let mute = "mute"
     /// 标为已读
     public static let markRead = "markRead"
+    /// 清空聊天记录
+    public static let clearMessages = "clearMessages"
     /// 删除
     public static let delete = "delete"
 }
@@ -1672,4 +1999,105 @@ public enum GroupDetailActionsActions {
     public static let leave = "leave"
     /// 解散群聊
     public static let destroy = "destroy"
+}
+
+public enum GroupMemberActionsActions {
+    /// 发消息
+    public static let sendMessage = "sendMessage"
+    /// 查看资料
+    public static let viewProfile = "viewProfile"
+    /// 设为管理员
+    public static let setAdmin = "setAdmin"
+    /// 移出群聊
+    public static let remove = "remove"
+}
+
+public struct FlowStepSpec: Sendable, Equatable {
+    public let id: String
+    public let kind: String
+    public let target: String
+
+    public init(id: String, kind: String, target: String) {
+        self.id = id
+        self.kind = kind
+        self.target = target
+    }
+}
+
+public enum FlowStepSpecs {
+    public static let contactAddFlow: [FlowStepSpec] = [
+        FlowStepSpec(id: "compose", kind: "page", target: "requestCompose"),
+        FlowStepSpec(id: "send", kind: "op", target: "contact.sendRequest"),
+    ]
+    public static let contactRemoveFlow: [FlowStepSpec] = [
+        FlowStepSpec(id: "confirm", kind: "op", target: "dialog.confirm"),
+        FlowStepSpec(id: "remove", kind: "op", target: "contact.remove"),
+    ]
+    public static let conversationDeleteFlow: [FlowStepSpec] = [
+        FlowStepSpec(id: "confirm", kind: "op", target: "dialog.confirm"),
+        FlowStepSpec(id: "delete", kind: "op", target: "conversation.delete"),
+    ]
+    public static let groupCreateFlow: [FlowStepSpec] = [
+        FlowStepSpec(id: "selectMembers", kind: "op", target: "members.select"),
+        FlowStepSpec(id: "fillInfo", kind: "page", target: "groupInfoForm"),
+        FlowStepSpec(id: "create", kind: "op", target: "group.create"),
+        FlowStepSpec(id: "openChat", kind: "nav", target: "chat"),
+    ]
+    public static let groupInviteFlow: [FlowStepSpec] = [
+        FlowStepSpec(id: "selectMembers", kind: "op", target: "members.select"),
+        FlowStepSpec(id: "add", kind: "op", target: "group.addMembers"),
+    ]
+    public static let groupKickFlow: [FlowStepSpec] = [
+        FlowStepSpec(id: "selectMembers", kind: "op", target: "members.select"),
+        FlowStepSpec(id: "confirm", kind: "op", target: "dialog.confirm"),
+        FlowStepSpec(id: "remove", kind: "op", target: "group.removeMembers"),
+    ]
+    public static let groupLeaveFlow: [FlowStepSpec] = [
+        FlowStepSpec(id: "confirm", kind: "op", target: "dialog.confirm"),
+        FlowStepSpec(id: "leave", kind: "op", target: "group.leave"),
+        FlowStepSpec(id: "exitToList", kind: "nav", target: "conversationList"),
+    ]
+    public static let groupDestroyFlow: [FlowStepSpec] = [
+        FlowStepSpec(id: "confirm", kind: "op", target: "dialog.confirm"),
+        FlowStepSpec(id: "destroy", kind: "op", target: "group.destroy"),
+        FlowStepSpec(id: "exitToList", kind: "nav", target: "conversationList"),
+    ]
+    public static let groupTransferFlow: [FlowStepSpec] = [
+        FlowStepSpec(id: "selectMember", kind: "op", target: "members.select"),
+        FlowStepSpec(id: "confirm", kind: "op", target: "dialog.confirm"),
+        FlowStepSpec(id: "transfer", kind: "op", target: "group.transferOwner"),
+    ]
+    public static let messageSendImageFlow: [FlowStepSpec] = [
+        FlowStepSpec(id: "pick", kind: "op", target: "media.pickImage"),
+        FlowStepSpec(id: "send", kind: "op", target: "message.send"),
+    ]
+    public static let messageSendVideoFlow: [FlowStepSpec] = [
+        FlowStepSpec(id: "pick", kind: "op", target: "media.pickVideo"),
+        FlowStepSpec(id: "send", kind: "op", target: "message.send"),
+    ]
+    public static let messageSendCaptureFlow: [FlowStepSpec] = [
+        FlowStepSpec(id: "capture", kind: "op", target: "media.capture"),
+        FlowStepSpec(id: "send", kind: "op", target: "message.send"),
+    ]
+    public static let messageSendFileFlow: [FlowStepSpec] = [
+        FlowStepSpec(id: "pick", kind: "op", target: "file.pick"),
+        FlowStepSpec(id: "send", kind: "op", target: "message.send"),
+    ]
+    public static let messageSendLocationFlow: [FlowStepSpec] = [
+        FlowStepSpec(id: "pick", kind: "op", target: "location.pick"),
+        FlowStepSpec(id: "send", kind: "op", target: "message.send"),
+    ]
+    public static let messageSendCardFlow: [FlowStepSpec] = [
+        FlowStepSpec(id: "pick", kind: "op", target: "contact.pick"),
+        FlowStepSpec(id: "confirm", kind: "op", target: "dialog.confirm"),
+        FlowStepSpec(id: "send", kind: "op", target: "message.send"),
+    ]
+    public static let messageSendVoiceFlow: [FlowStepSpec] = [
+        FlowStepSpec(id: "record", kind: "op", target: "voice.record"),
+        FlowStepSpec(id: "send", kind: "op", target: "message.send"),
+    ]
+    public static let messageRecallFlow: [FlowStepSpec] = [
+        FlowStepSpec(id: "confirm", kind: "op", target: "dialog.confirm"),
+        FlowStepSpec(id: "recall", kind: "op", target: "message.recall"),
+    ]
 }

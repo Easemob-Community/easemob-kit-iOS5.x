@@ -2,9 +2,8 @@ import XCTest
 import HyphenateChat
 @testable import EMKit
 
-// NOTE: The test app enforces server-side content moderation on text: digits and
-// hyphens are rejected (HTTP 422 from /send). All message texts below use plain
-// letters and spaces only. Unique per-run markers live in the message `ext`.
+// 注意：测试应用开启了文本内容审核，消息正文仅使用纯英文字母与空格，
+// 每次运行的唯一标记放在消息 ext 的 runTag 字段中。
 
 private func runTagExt(_ tag: String, part: String) -> [String: String] {
     ["runTag": tag, "part": part]
@@ -16,12 +15,10 @@ private func runTagExt(_ tag: String, part: String) -> [String: String] {
 final class E1LoginTests: E2ETestCase {
 
     func testE1_loginReceivesConnected() async throws {
-        // Act: login via kit
         try await kit.login(userId: deviceUser)
 
-        // Assert: connection.changed received "connected"
         await e2eWait { !self.connectionStates.isEmpty && self.connectionStates.last == .connected }
-        XCTAssertTrue(connectionStates.contains(.connected), "Expected .connected state, got: \(connectionStates)")
+        XCTAssertTrue(connectionStates.contains(.connected), "期望收到 .connected 状态，实际: \(connectionStates)")
         XCTAssertEqual(SdkBridge.shared.currentUserId, deviceUser)
     }
 }
@@ -35,7 +32,6 @@ final class E2OfflineMessagesTests: E2ETestCase {
         let tag = UUID().uuidString
         let ctx = makeCtx()
 
-        // Pre-clear unread so the "unread == 3" assertion is deterministic across runs.
         try await loginAndWaitConnected()
         try await kit.run(
             Ops.conversationMarkRead,
@@ -51,7 +47,6 @@ final class E2OfflineMessagesTests: E2ETestCase {
         try await kit.logout()
         try? await Task.sleep(nanoseconds: 300_000_000)
 
-        // Bot sends 3 messages BEFORE device user logs in (letters + spaces only).
         let texts = ["offline message alpha", "offline message beta", "offline message gamma"]
         _ = try await botSend(text: texts[0], ext: runTagExt(tag, part: "alpha"))
         try? await Task.sleep(nanoseconds: 50_000_000)
@@ -59,25 +54,23 @@ final class E2OfflineMessagesTests: E2ETestCase {
         try? await Task.sleep(nanoseconds: 50_000_000)
         _ = try await botSend(text: texts[2], ext: runTagExt(tag, part: "gamma"))
 
-        // Now login
         connectionStates = []
         try await kit.login(userId: deviceUser)
         await e2eWait(timeout: 20) { self.connectionStates.contains(.connected) }
 
-        // Wait for conversation list to reflect all 3 unread messages
         await e2eWait(timeout: 20) {
             guard let c = SdkBridge.shared.conversations.first(where: { $0.conversationId == peerBotUser }) else {
                 return false
             }
-            return c.unreadCount == 3 && c.latestMessage?.ext?["runTag"] == tag
+            return c.unreadCount == 3 && c.lastMessage?.ext["runTag"] == tag
         }
 
         let conv = SdkBridge.shared.conversations.first { $0.conversationId == peerBotUser }
-        XCTAssertNotNil(conv, "Expected conversation with \(peerBotUser)")
-        XCTAssertEqual(conv?.unreadCount, 3, "Expected exactly 3 unread messages")
-        XCTAssertEqual(conv?.latestMessage?.text, texts[2], "Expected last message text to match")
-        XCTAssertEqual(conv?.latestMessage?.ext?["runTag"], tag, "Expected last message from current run")
-        XCTAssertEqual(conv?.latestMessage?.ext?["part"], "gamma")
+        XCTAssertNotNil(conv, "期望存在与 \(peerBotUser) 的会话")
+        XCTAssertEqual(conv?.unreadCount, 3, "期望未读数为 3")
+        XCTAssertEqual(conv?.lastMessage?.text, texts[2])
+        XCTAssertEqual(conv?.lastMessage?.ext["runTag"], tag)
+        XCTAssertEqual(conv?.lastMessage?.ext["part"], "gamma")
     }
 }
 
@@ -90,7 +83,6 @@ final class E3OpenConversationTests: E2ETestCase {
         let tag = UUID().uuidString
         let ctx = makeCtx()
 
-        // Pre-clear unread so markRead is verified against fresh messages.
         try await loginAndWaitConnected()
         try await kit.run(
             Ops.conversationMarkRead,
@@ -106,7 +98,6 @@ final class E3OpenConversationTests: E2ETestCase {
         try await kit.logout()
         try? await Task.sleep(nanoseconds: 300_000_000)
 
-        // Bot sends 3 messages before login (letters + spaces only).
         let texts = ["open message alpha", "open message beta", "open message gamma"]
         _ = try await botSend(text: texts[0], ext: runTagExt(tag, part: "alpha"))
         try? await Task.sleep(nanoseconds: 50_000_000)
@@ -118,50 +109,43 @@ final class E3OpenConversationTests: E2ETestCase {
         try await kit.login(userId: deviceUser)
         await e2eWait(timeout: 20) { self.connectionStates.contains(.connected) }
 
-        // Wait until the offline sync has delivered the last message
         await e2eWait(timeout: 20) {
             SdkBridge.shared.conversations
                 .first { $0.conversationId == peerBotUser }?
-                .latestMessage?.ext?["runTag"] == tag
+                .lastMessage?.ext["runTag"] == tag
         }
 
-        // Open message window
         let result = try await kit.run(
             Ops.messageLoadHistory,
             MessageLoadHistoryInput(conversationId: peerBotUser, type: .single, limit: 20),
             ctx: ctx
         )
 
-        // Should have at least 3 messages (may have more from prior runs)
-        XCTAssertGreaterThanOrEqual(result.items.count, 3, "Expected at least 3 messages")
+        XCTAssertGreaterThanOrEqual(result.items.count, 3)
 
-        // Verify ascending timestamp order
         let times = result.items.map { $0.timestamp }
-        XCTAssertEqual(times, times.sorted(), "Messages should be in ascending timestamp order")
+        XCTAssertEqual(times, times.sorted(), "消息应按时间戳升序排列")
 
-        // Verify the last 3 messages are this run's three, in order
         let recent = Array(result.items.suffix(3))
-        XCTAssertEqual(recent.compactMap { $0.text }, texts, "Expected last three texts in order")
-        XCTAssertEqual(recent.map { $0.ext?["runTag"] }, [tag, tag, tag], "Expected last three messages from current run")
-        XCTAssertEqual(recent.map { $0.ext?["part"] }, ["alpha", "beta", "gamma"])
+        XCTAssertEqual(recent.compactMap { $0.text }, texts)
+        XCTAssertEqual(recent.map { $0.ext["runTag"] }, [tag, tag, tag])
+        XCTAssertEqual(recent.map { $0.ext["part"] }, ["alpha", "beta", "gamma"])
 
-        // markRead
         try await kit.run(
             Ops.conversationMarkRead,
             ConversationMarkReadInput(conversationId: peerBotUser, type: .single),
             ctx: ctx
         )
 
-        // Wait for unread count to become 0
         await e2eWait(timeout: 10) {
             SdkBridge.shared.conversations.first { $0.conversationId == peerBotUser }?.unreadCount == 0
         }
         let unread = SdkBridge.shared.conversations.first { $0.conversationId == peerBotUser }?.unreadCount ?? -1
-        XCTAssertEqual(unread, 0, "Expected unread count to be 0 after markRead")
+        XCTAssertEqual(unread, 0)
     }
 }
 
-// MARK: - E4: 发送消息
+// MARK: - E4: 发送文本消息
 
 private final class FlagBox {
     var value = false
@@ -178,76 +162,58 @@ final class E4SendTests: E2ETestCase {
 
         try await loginAndWaitConnected()
 
-        // Open message window
         _ = try await kit.run(
             Ops.messageLoadHistory,
             MessageLoadHistoryInput(conversationId: peerBotUser, type: .single, limit: 20),
             ctx: ctx
         )
 
-        // Observe window transitions to confirm "sending" appears before "sent"
         let sawSending = FlagBox()
         SdkBridge.shared.subscribeMessages(conversationId: peerBotUser) { snapshot in
-            if snapshot.contains(where: {
-                $0.ext?["runTag"] == tag && $0.status == .sending
-            }) {
+            if snapshot.contains(where: { $0.ext["runTag"] == tag && $0.status == .sending }) {
                 sawSending.value = true
             }
         }
 
-        // Build local message with a local id
         let localId = UUID().uuidString
-        let localMsg = Message(
+        let localMsg = Message.makeText(
             messageId: localId,
             conversationId: peerBotUser,
             conversationType: .single,
             from: deviceUser,
             to: peerBotUser,
-            timestamp: Int64(Date().timeIntervalSince1970 * 1000),
             text: msgText,
-            status: .sending,
             ext: ["runTag": tag]
         )
 
-        // Send
         let output = try await kit.run(
             Ops.messageSend,
             MessageSendInput(message: localMsg),
             ctx: ctx
         )
 
-        // Wait for status to become "sent"
         await e2eWait(timeout: 15) {
             let window = SdkBridge.shared.messageWindows[peerBotUser] ?? []
             return window.contains { $0.messageId == output.message.messageId && $0.status == .sent }
         }
 
         let window = SdkBridge.shared.messageWindows[peerBotUser] ?? []
+        XCTAssertTrue(sawSending.value, "发送成功前窗口应先出现 sending 状态")
 
-        // 1. "sending" state was observed in the window before confirmation
-        XCTAssertTrue(sawSending.value, "Window should show the message as sending before it becomes sent")
-
-        // 2. Window has exactly one message for this run
-        let matchingMessages = window.filter { $0.ext?["runTag"] == tag }
-        XCTAssertEqual(matchingMessages.count, 1, "Expected exactly 1 message with runTag, got \(matchingMessages.count). Window count: \(window.count)")
+        let matchingMessages = window.filter { $0.ext["runTag"] == tag }
+        XCTAssertEqual(matchingMessages.count, 1)
         XCTAssertEqual(matchingMessages.first?.text, msgText)
         XCTAssertEqual(matchingMessages.first?.status, .sent)
         XCTAssertEqual(matchingMessages.first?.messageId, output.message.messageId)
+        XCTAssertEqual(window.filter { $0.messageId == localId }.count, 0)
 
-        // 3. The old localId should NOT exist as a separate entry
-        let localIdEntries = window.filter { $0.messageId == localId }
-        XCTAssertEqual(localIdEntries.count, 0, "Local id should have been replaced by server id")
-
-        // 4. Bot received the message exactly once (poll instead of fixed sleep)
-        let inbox = try await pollBotInbox(since: sinceMs, timeout: 15) { msgs in
+        _ = try await pollBotInbox(since: sinceMs, timeout: 15) { msgs in
             msgs.contains { $0.ext?["runTag"] == tag && $0.text == msgText }
         }
-        // Settle briefly and re-read to catch any duplicate delivery
         try? await Task.sleep(nanoseconds: 500_000_000)
         let settledInbox = try await botInbox(since: sinceMs)
-        _ = inbox
         let received = settledInbox.filter { $0.ext?["runTag"] == tag }
-        XCTAssertEqual(received.count, 1, "Bot should have received the message exactly once, got \(received.count)")
+        XCTAssertEqual(received.count, 1)
         XCTAssertEqual(received.first?.text, msgText)
     }
 }
@@ -264,13 +230,11 @@ final class E5OnlineReceiveTests: E2ETestCase {
 
         try await loginAndWaitConnected()
 
-        // Open message window (chat is "open" — incoming messages are treated as read)
         _ = try await kit.run(
             Ops.messageLoadHistory,
             MessageLoadHistoryInput(conversationId: peerBotUser, type: .single, limit: 20),
             ctx: ctx
         )
-        // Mark read baseline
         try await kit.run(
             Ops.conversationMarkRead,
             ConversationMarkReadInput(conversationId: peerBotUser, type: .single),
@@ -283,30 +247,25 @@ final class E5OnlineReceiveTests: E2ETestCase {
             return c.unreadCount == 0
         }
 
-        // Bot sends 1 message while window is open
         _ = try await botSend(text: incomingText, ext: ["runTag": tag])
 
-        // Wait for it to appear in window
         await e2eWait(timeout: 20) {
             let window = SdkBridge.shared.messageWindows[peerBotUser] ?? []
-            return window.contains { $0.ext?["runTag"] == tag }
+            return window.contains { $0.ext["runTag"] == tag }
         }
 
         let window = SdkBridge.shared.messageWindows[peerBotUser] ?? []
-        let matches = window.filter { $0.ext?["runTag"] == tag }
-
-        // 1. Appears exactly once
-        XCTAssertEqual(matches.count, 1, "Message should appear exactly once, got \(matches.count)")
+        let matches = window.filter { $0.ext["runTag"] == tag }
+        XCTAssertEqual(matches.count, 1)
         XCTAssertEqual(matches.first?.text, incomingText)
         XCTAssertEqual(matches.first?.status, .received)
 
-        // 2. Unread stays 0 (chat is open in foreground — data layer marks incoming read)
         await e2eWait(timeout: 10) {
             let c = SdkBridge.shared.conversations.first { $0.conversationId == peerBotUser }
             return c != nil && c?.unreadCount == 0
         }
         let unread = SdkBridge.shared.conversations.first { $0.conversationId == peerBotUser }?.unreadCount
-        XCTAssertEqual(unread, 0, "Expected unread to stay 0 while chat window is open")
+        XCTAssertEqual(unread, 0)
     }
 }
 
@@ -324,12 +283,9 @@ final class E6InterceptTests: E2ETestCase {
 
         try await loginAndWaitConnected()
 
-        // Register interceptor that adds emkitTrace to ext
         kit.intercept(Ops.messageSend) { input, next in
             var modified = input
-            var ext = modified.message.ext ?? [:]
-            ext["emkitTrace"] = traceValue
-            modified.message.ext = ext
+            modified.message.ext["emkitTrace"] = traceValue
             return try await next(modified)
         }
 
@@ -339,16 +295,12 @@ final class E6InterceptTests: E2ETestCase {
             ctx: ctx
         )
 
-        let localId = UUID().uuidString
-        let localMsg = Message(
-            messageId: localId,
+        let localMsg = Message.makeText(
             conversationId: peerBotUser,
             conversationType: .single,
             from: deviceUser,
             to: peerBotUser,
-            timestamp: Int64(Date().timeIntervalSince1970 * 1000),
             text: msgText,
-            status: .sending,
             ext: ["runTag": tag]
         )
 
@@ -363,24 +315,21 @@ final class E6InterceptTests: E2ETestCase {
             return window.contains { $0.messageId == output.message.messageId && $0.status == .sent }
         }
 
-        // 1. Data layer message has ext.emkitTrace (and runTag)
         let window = SdkBridge.shared.messageWindows[peerBotUser] ?? []
-        let sentMsg = window.first { $0.ext?["runTag"] == tag }
-        XCTAssertNotNil(sentMsg, "Should find sent message in window")
+        let sentMsg = window.first { $0.ext["runTag"] == tag }
+        XCTAssertNotNil(sentMsg)
         XCTAssertEqual(sentMsg?.text, msgText)
-        XCTAssertEqual(sentMsg?.ext?["emkitTrace"], traceValue, "Data layer message should have emkitTrace ext")
+        XCTAssertEqual(sentMsg?.ext["emkitTrace"], traceValue)
 
-        // 2. Bot received the message with ext (poll until present)
         _ = try await pollBotInbox(since: sinceMs, timeout: 15) { msgs in
             msgs.contains { $0.ext?["runTag"] == tag }
         }
-        // Settle briefly and re-read to catch any duplicate delivery
         try? await Task.sleep(nanoseconds: 500_000_000)
         let inbox = try await botInbox(since: sinceMs)
         let received = inbox.filter { $0.ext?["runTag"] == tag }
-        XCTAssertEqual(received.count, 1, "Bot should have received the message exactly once")
+        XCTAssertEqual(received.count, 1)
         XCTAssertEqual(received.first?.text, msgText)
-        XCTAssertEqual(received.first?.ext?["emkitTrace"], traceValue, "Bot received message should have emkitTrace ext")
+        XCTAssertEqual(received.first?.ext?["emkitTrace"], traceValue)
     }
 }
 
@@ -394,7 +343,6 @@ final class E7ReconnectTests: E2ETestCase {
         let msg1Text = "reconnect message one"
         let msg2Text = "reconnect message two"
 
-        // Login and open the chat window
         try await loginAndWaitConnected()
         let ctx = makeCtx()
         _ = try await kit.run(
@@ -403,17 +351,14 @@ final class E7ReconnectTests: E2ETestCase {
             ctx: ctx
         )
 
-        // Disconnect (logout) — SDK has no standalone disconnect API
         try await kit.logout()
         try? await Task.sleep(nanoseconds: 300_000_000)
 
-        // Bot sends 2 messages while device is offline
         _ = try await botSend(text: msg1Text, ext: runTagExt(tag, part: "one"))
         try? await Task.sleep(nanoseconds: 50_000_000)
         _ = try await botSend(text: msg2Text, ext: runTagExt(tag, part: "two"))
         try? await Task.sleep(nanoseconds: 300_000_000)
 
-        // Reconnect (login again)
         kit.reset()
         kit.setup(config: makeKitConfig())
         connectionStates = []
@@ -421,24 +366,285 @@ final class E7ReconnectTests: E2ETestCase {
         try await kit.login(userId: deviceUser)
         await e2eWait(timeout: 20) { self.connectionStates.contains(.connected) }
 
-        // Reload window after reconnect with reconciliation
         await SdkBridge.shared.reconcileAfterReconnect(openConversationId: peerBotUser, openType: .single)
 
         await e2eWait(timeout: 20) {
             let window = SdkBridge.shared.messageWindows[peerBotUser] ?? []
-            return window.contains { $0.ext?["runTag"] == tag && $0.ext?["part"] == "one" }
-                && window.contains { $0.ext?["runTag"] == tag && $0.ext?["part"] == "two" }
+            return window.contains { $0.ext["runTag"] == tag && $0.ext["part"] == "one" }
+                && window.contains { $0.ext["runTag"] == tag && $0.ext["part"] == "two" }
         }
 
         let window = SdkBridge.shared.messageWindows[peerBotUser] ?? []
+        let msg1Entries = window.filter { $0.ext["runTag"] == tag && $0.ext["part"] == "one" }
+        let msg2Entries = window.filter { $0.ext["runTag"] == tag && $0.ext["part"] == "two" }
 
-        // E7 assertions: each appears exactly once, no duplicates, none lost
-        let msg1Entries = window.filter { $0.ext?["runTag"] == tag && $0.ext?["part"] == "one" }
-        let msg2Entries = window.filter { $0.ext?["runTag"] == tag && $0.ext?["part"] == "two" }
-
-        XCTAssertEqual(msg1Entries.count, 1, "msg1 should appear exactly once, got \(msg1Entries.count)")
-        XCTAssertEqual(msg2Entries.count, 1, "msg2 should appear exactly once, got \(msg2Entries.count)")
+        XCTAssertEqual(msg1Entries.count, 1)
+        XCTAssertEqual(msg2Entries.count, 1)
         XCTAssertEqual(msg1Entries.first?.text, msg1Text)
         XCTAssertEqual(msg2Entries.first?.text, msg2Text)
+    }
+}
+
+// MARK: - E8: 真实发送图片(image.jpg)、位置、名片消息
+
+@MainActor
+final class E8RichMediaMessagesTests: E2ETestCase {
+
+    func testE8_sendImageLocationAndUserCardMessages() async throws {
+        let tag = UUID().uuidString
+        let ctx = makeCtx()
+        try await loginAndWaitConnected()
+
+        _ = try await kit.run(
+            Ops.messageLoadHistory,
+            MessageLoadHistoryInput(conversationId: peerBotUser, type: .single, limit: 20),
+            ctx: ctx
+        )
+
+        // 1. 图片消息：优先使用桌面测试资源 ~/Desktop/assets/image.jpg（若沙箱不可直接读则兜底生成临时 JPEG）
+        let desktopImgPath = "/Users/dujiepeng/Desktop/assets/image.jpg"
+        let tempImgPath = NSTemporaryDirectory() + "emkit_e2e_\(tag).jpg"
+        if FileManager.default.fileExists(atPath: desktopImgPath) {
+            try? FileManager.default.copyItem(atPath: desktopImgPath, toPath: tempImgPath)
+        }
+        if !FileManager.default.fileExists(atPath: tempImgPath) {
+            let renderer = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64))
+            let img = renderer.image { ctx in
+                UIColor.systemBlue.setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+            }
+            if let data = img.jpegData(compressionQuality: 0.8) {
+                try data.write(to: URL(fileURLWithPath: tempImgPath))
+            }
+        }
+        let imgMsg = Message.makeAttachment(
+            conversationId: peerBotUser,
+            conversationType: .single,
+            from: deviceUser,
+            to: peerBotUser,
+            type: .image,
+            attachment: Attachment(localPath: tempImgPath, fileName: "image.jpg", width: 64, height: 64),
+            ext: ["runTag": tag, "kind": "image"]
+        )
+        let imgOut = try await kit.run(Ops.messageSend, MessageSendInput(message: imgMsg), ctx: ctx)
+        XCTAssertEqual(imgOut.message.type, .image)
+        XCTAssertEqual(imgOut.message.status, .sent)
+
+        // 2. 位置消息（经 builtin.location 插件选点 + 发送）
+        let pickedLoc = try await kit.run(Ops.locationPick, (), ctx: ctx)
+        let locMsg = Message.makeLocation(
+            conversationId: peerBotUser,
+            conversationType: .single,
+            from: deviceUser,
+            to: peerBotUser,
+            location: pickedLoc.location,
+            ext: ["runTag": tag, "kind": "location"]
+        )
+        let locOut = try await kit.run(Ops.messageSend, MessageSendInput(message: locMsg), ctx: ctx)
+        XCTAssertEqual(locOut.message.type, .location)
+        XCTAssertEqual(locOut.message.status, .sent)
+        XCTAssertEqual(locOut.message.ext["coordType"], "gcj02")
+
+        // 3. 名片消息
+        let cardMsg = Message.makeUserCard(
+            conversationId: peerBotUser,
+            conversationType: .single,
+            from: deviceUser,
+            to: peerBotUser,
+            card: UserCard(userId: deviceUser, nickname: "iOS User"),
+            ext: ["runTag": tag, "kind": "card"]
+        )
+        let cardOut = try await kit.run(Ops.messageSend, MessageSendInput(message: cardMsg), ctx: ctx)
+        XCTAssertEqual(cardOut.message.type, .userCard)
+        XCTAssertEqual(cardOut.message.status, .sent)
+        XCTAssertEqual(cardOut.message.card?.userId, deviceUser)
+
+        // 验证三类消息均进入本地消息窗口
+        let window = SdkBridge.shared.messageWindows[peerBotUser] ?? []
+        XCTAssertTrue(window.contains { $0.messageId == imgOut.message.messageId })
+        XCTAssertTrue(window.contains { $0.messageId == locOut.message.messageId })
+        XCTAssertTrue(window.contains { $0.messageId == cardOut.message.messageId })
+    }
+}
+
+// MARK: - E9: 消息撤回与删除
+
+@MainActor
+final class E9RecallAndDeleteTests: E2ETestCase {
+
+    func testE9_recallAndDeleteMessage() async throws {
+        let ctx = makeCtx()
+        try await loginAndWaitConnected()
+
+        _ = try await kit.run(
+            Ops.messageLoadHistory,
+            MessageLoadHistoryInput(conversationId: peerBotUser, type: .single, limit: 20),
+            ctx: ctx
+        )
+
+        // 1. 发送一条消息后撤回
+        let recallMsg = Message.makeText(
+            conversationId: peerBotUser,
+            conversationType: .single,
+            from: deviceUser,
+            to: peerBotUser,
+            text: "message to recall"
+        )
+        let recallOut = try await kit.run(Ops.messageSend, MessageSendInput(message: recallMsg), ctx: ctx)
+        XCTAssertEqual(recallOut.message.status, .sent)
+
+        try await kit.run(
+            Ops.messageRecall,
+            MessageRecallInput(messageId: recallOut.message.messageId),
+            ctx: ctx
+        )
+        let afterRecall = SdkBridge.shared.messageWindows[peerBotUser] ?? []
+        XCTAssertFalse(afterRecall.contains { $0.messageId == recallOut.message.messageId }, "撤回后消息应从窗口移除")
+
+        // 2. 发送一条消息后本地删除
+        let deleteMsg = Message.makeText(
+            conversationId: peerBotUser,
+            conversationType: .single,
+            from: deviceUser,
+            to: peerBotUser,
+            text: "message to delete"
+        )
+        let deleteOut = try await kit.run(Ops.messageSend, MessageSendInput(message: deleteMsg), ctx: ctx)
+        XCTAssertEqual(deleteOut.message.status, .sent)
+
+        try await kit.run(
+            Ops.messageDelete,
+            MessageDeleteInput(messageId: deleteOut.message.messageId),
+            ctx: ctx
+        )
+        let afterDelete = SdkBridge.shared.messageWindows[peerBotUser] ?? []
+        XCTAssertFalse(afterDelete.contains { $0.messageId == deleteOut.message.messageId }, "删除后消息应从窗口移除")
+    }
+}
+
+// MARK: - E10: 会话置顶与标已读
+
+@MainActor
+final class E10ConversationPinAndReadTests: E2ETestCase {
+
+    func testE10_pinUnpinAndMarkRead() async throws {
+        let ctx = makeCtx()
+        try await loginAndWaitConnected()
+
+        // 确保与 peerBotUser 的会话存在
+        let msg = Message.makeText(
+            conversationId: peerBotUser,
+            conversationType: .single,
+            from: deviceUser,
+            to: peerBotUser,
+            text: "pin conversation test"
+        )
+        _ = try await kit.run(Ops.messageSend, MessageSendInput(message: msg), ctx: ctx)
+        _ = try await kit.run(Ops.conversationLoadList, ConversationLoadListInput(), ctx: ctx)
+
+        // 置顶
+        try await kit.run(
+            Ops.conversationSetPinned,
+            ConversationSetPinnedInput(conversationId: peerBotUser, type: .single, pinned: true),
+            ctx: ctx
+        )
+        XCTAssertEqual(SdkBridge.shared.conversations.first { $0.conversationId == peerBotUser }?.isPinned, true)
+
+        // 取消置顶
+        try await kit.run(
+            Ops.conversationSetPinned,
+            ConversationSetPinnedInput(conversationId: peerBotUser, type: .single, pinned: false),
+            ctx: ctx
+        )
+        XCTAssertEqual(SdkBridge.shared.conversations.first { $0.conversationId == peerBotUser }?.isPinned, false)
+
+        // 标已读
+        try await kit.run(
+            Ops.conversationMarkRead,
+            ConversationMarkReadInput(conversationId: peerBotUser, type: .single),
+            ctx: ctx
+        )
+        XCTAssertEqual(SdkBridge.shared.conversations.first { $0.conversationId == peerBotUser }?.unreadCount, 0)
+    }
+}
+
+// MARK: - E11: 好友申请
+
+@MainActor
+final class E11ContactRequestTests: E2ETestCase {
+
+    func testE11_sendContactRequestAndLoadList() async throws {
+        let ctx = makeCtx()
+        try await loginAndWaitConnected()
+
+        // 向 peerBotUser 发起好友申请（若已是好友或重复申请，SDK 也应正常返回成功）
+        try await kit.run(
+            Ops.contactSendRequest,
+            ContactSendRequestInput(userId: peerBotUser, reason: "hello from ios test"),
+            ctx: ctx
+        )
+
+        // 查询联系人列表与申请列表不报错
+        _ = try await kit.run(Ops.contactLoadList, (), ctx: ctx)
+        _ = try await kit.run(Ops.contactLoadRequests, (), ctx: ctx)
+    }
+}
+
+// MARK: - E12: 建群与群消息收发
+
+@MainActor
+final class E12GroupCreateAndMessageTests: E2ETestCase {
+
+    func testE12_createGroupSendGroupMessageAndDestroy() async throws {
+        let ctx = makeCtx()
+        try await loginAndWaitConnected()
+
+        // 1. 建群（成员包含 peerBotUser）
+        let createOut = try await kit.run(
+            Ops.groupCreate,
+            GroupCreateInput(name: "emkit ios group", description: "phase one test", memberIds: [peerBotUser], allowMemberInvite: true),
+            ctx: ctx
+        )
+        let groupId = createOut.groupId
+        XCTAssertFalse(groupId.isEmpty, "建群应返回非空 groupId")
+
+        defer {
+            // 测试结束后尽力解散测试群，避免残留
+            Task { @MainActor in
+                try? await Kit.shared.run(Ops.groupDestroy, GroupDestroyInput(groupId: groupId), ctx: ctx)
+            }
+        }
+
+        // 2. 拉取群详情与群成员
+        let infoOut = try await kit.run(Ops.groupFetchInfo, GroupFetchInfoInput(groupId: groupId), ctx: ctx)
+        XCTAssertEqual(infoOut.group.groupId, groupId)
+
+        let membersOut = try await kit.run(Ops.groupLoadMembers, GroupLoadMembersInput(groupId: groupId), ctx: ctx)
+        XCTAssertTrue(membersOut.items.contains { $0.userId == deviceUser }, "群成员应包含群主")
+
+        // 3. 发送群消息
+        let groupMsg = Message.makeText(
+            conversationId: groupId,
+            conversationType: .group,
+            from: deviceUser,
+            to: groupId,
+            text: "hello group message"
+        )
+        let sendOut = try await kit.run(Ops.messageSend, MessageSendInput(message: groupMsg), ctx: ctx)
+        XCTAssertEqual(sendOut.message.conversationType, .group)
+        XCTAssertEqual(sendOut.message.status, .sent)
+        XCTAssertEqual(sendOut.message.text, "hello group message")
+
+        // 4. 加载群消息历史验证写入成功
+        let historyOut = try await kit.run(
+            Ops.messageLoadHistory,
+            MessageLoadHistoryInput(conversationId: groupId, type: .group, limit: 10),
+            ctx: ctx
+        )
+        XCTAssertTrue(historyOut.items.contains { $0.messageId == sendOut.message.messageId })
+
+        // 5. 解散群组
+        try await kit.run(Ops.groupDestroy, GroupDestroyInput(groupId: groupId), ctx: ctx)
+        XCTAssertFalse(SdkBridge.shared.groups.contains { $0.groupId == groupId })
     }
 }

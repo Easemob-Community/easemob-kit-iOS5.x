@@ -1,0 +1,1675 @@
+// 由 tools/catalog/gen.mjs 根据 spec/catalog.json 生成，请勿手工修改。
+// catalog version 0.1.0
+
+import Foundation
+
+/// 会话类型（一期不含聊天室）
+public enum ConversationType: String, CaseIterable, Sendable {
+    case single = "single"
+    case group = "group"
+}
+
+/// 选择成员时的候选来源
+public enum CandidateSource: String, CaseIterable, Sendable {
+    case contacts = "contacts"
+    case groupMembers = "groupMembers"
+}
+
+/// 拍摄模式
+public enum CaptureMode: String, CaseIterable, Sendable {
+    case photo = "photo"
+    case video = "video"
+}
+
+/// 系统权限
+public enum PermissionKind: String, CaseIterable, Sendable {
+    case camera = "camera"
+    case photoLibrary = "photoLibrary"
+    case microphone = "microphone"
+    case location = "location"
+}
+
+/// 连接状态
+public enum ConnectionState: String, CaseIterable, Sendable {
+    case connecting = "connecting"
+    case connected = "connected"
+    case disconnected = "disconnected"
+}
+
+/// 位置，坐标使用 GCJ-02
+public struct Location {
+    public var latitude: Double
+    public var longitude: Double
+    public var name: String?
+    public var address: String?
+
+    public init(latitude: Double, longitude: Double, name: String? = nil, address: String? = nil) {
+        self.latitude = latitude
+        self.longitude = longitude
+        self.name = name
+        self.address = address
+    }
+}
+
+/// 选择或录制得到的本地文件
+public struct MediaFile {
+    public var localPath: String
+    public var mimeType: String?
+    public var fileName: String?
+    public var sizeBytes: Int?
+    public var width: Int?
+    public var height: Int?
+    public var durationMs: Int?
+
+    public init(localPath: String, mimeType: String? = nil, fileName: String? = nil, sizeBytes: Int? = nil, width: Int? = nil, height: Int? = nil, durationMs: Int? = nil) {
+        self.localPath = localPath
+        self.mimeType = mimeType
+        self.fileName = fileName
+        self.sizeBytes = sizeBytes
+        self.width = width
+        self.height = height
+        self.durationMs = durationMs
+    }
+}
+
+/// 名片消息内容（自定义消息 userCard）
+public struct UserCard {
+    public var userId: String
+    public var nickname: String?
+    public var avatarUrl: String?
+
+    public init(userId: String, nickname: String? = nil, avatarUrl: String? = nil) {
+        self.userId = userId
+        self.nickname = nickname
+        self.avatarUrl = avatarUrl
+    }
+}
+
+/// auth.login 的输入
+public struct AuthLoginInput {
+    public var userId: String
+
+    public init(userId: String) {
+        self.userId = userId
+    }
+}
+
+/// conversation.loadList 的输入
+public struct ConversationLoadListInput {
+    public var cursor: String?
+
+    public init(cursor: String? = nil) {
+        self.cursor = cursor
+    }
+}
+
+/// conversation.loadList 的输出
+public struct ConversationLoadListOutput {
+    public var items: [Conversation]
+    public var nextCursor: String?
+
+    public init(items: [Conversation], nextCursor: String? = nil) {
+        self.items = items
+        self.nextCursor = nextCursor
+    }
+}
+
+/// conversation.delete 的输入
+public struct ConversationDeleteInput {
+    public var conversationId: String
+    public var type: ConversationType
+    public var deleteMessages: Bool
+
+    public init(conversationId: String, type: ConversationType, deleteMessages: Bool) {
+        self.conversationId = conversationId
+        self.type = type
+        self.deleteMessages = deleteMessages
+    }
+}
+
+/// conversation.markRead 的输入
+public struct ConversationMarkReadInput {
+    public var conversationId: String
+    public var type: ConversationType
+
+    public init(conversationId: String, type: ConversationType) {
+        self.conversationId = conversationId
+        self.type = type
+    }
+}
+
+/// conversation.setPinned 的输入
+public struct ConversationSetPinnedInput {
+    public var conversationId: String
+    public var type: ConversationType
+    public var pinned: Bool
+
+    public init(conversationId: String, type: ConversationType, pinned: Bool) {
+        self.conversationId = conversationId
+        self.type = type
+        self.pinned = pinned
+    }
+}
+
+/// conversation.setMuted 的输入
+public struct ConversationSetMutedInput {
+    public var conversationId: String
+    public var type: ConversationType
+    public var muted: Bool
+
+    public init(conversationId: String, type: ConversationType, muted: Bool) {
+        self.conversationId = conversationId
+        self.type = type
+        self.muted = muted
+    }
+}
+
+/// message.send 的输入
+public struct MessageSendInput {
+    public var message: Message
+
+    public init(message: Message) {
+        self.message = message
+    }
+}
+
+/// message.send 的输出
+public struct MessageSendOutput {
+    public var message: Message
+
+    public init(message: Message) {
+        self.message = message
+    }
+}
+
+/// message.resend 的输入
+public struct MessageResendInput {
+    public var messageId: String
+
+    public init(messageId: String) {
+        self.messageId = messageId
+    }
+}
+
+/// message.resend 的输出
+public struct MessageResendOutput {
+    public var message: Message
+
+    public init(message: Message) {
+        self.message = message
+    }
+}
+
+/// message.loadHistory 的输入
+public struct MessageLoadHistoryInput {
+    public var conversationId: String
+    public var type: ConversationType
+    public var beforeMessageId: String?
+    public var limit: Int
+
+    public init(conversationId: String, type: ConversationType, beforeMessageId: String? = nil, limit: Int) {
+        self.conversationId = conversationId
+        self.type = type
+        self.beforeMessageId = beforeMessageId
+        self.limit = limit
+    }
+}
+
+/// message.loadHistory 的输出
+public struct MessageLoadHistoryOutput {
+    public var items: [Message]
+
+    public init(items: [Message]) {
+        self.items = items
+    }
+}
+
+/// message.recall 的输入
+public struct MessageRecallInput {
+    public var messageId: String
+
+    public init(messageId: String) {
+        self.messageId = messageId
+    }
+}
+
+/// message.delete 的输入
+public struct MessageDeleteInput {
+    public var messageId: String
+
+    public init(messageId: String) {
+        self.messageId = messageId
+    }
+}
+
+/// message.sendReadAck 的输入
+public struct MessageSendReadAckInput {
+    public var conversationId: String
+    public var messageId: String
+
+    public init(conversationId: String, messageId: String) {
+        self.conversationId = conversationId
+        self.messageId = messageId
+    }
+}
+
+/// message.downloadAttachment 的输入
+public struct MessageDownloadAttachmentInput {
+    public var messageId: String
+
+    public init(messageId: String) {
+        self.messageId = messageId
+    }
+}
+
+/// message.downloadAttachment 的输出
+public struct MessageDownloadAttachmentOutput {
+    public var localPath: String
+
+    public init(localPath: String) {
+        self.localPath = localPath
+    }
+}
+
+/// contact.loadList 的输出
+public struct ContactLoadListOutput {
+    public var items: [User]
+
+    public init(items: [User]) {
+        self.items = items
+    }
+}
+
+/// contact.searchUser 的输入
+public struct ContactSearchUserInput {
+    public var keyword: String
+
+    public init(keyword: String) {
+        self.keyword = keyword
+    }
+}
+
+/// contact.searchUser 的输出
+public struct ContactSearchUserOutput {
+    public var items: [User]
+
+    public init(items: [User]) {
+        self.items = items
+    }
+}
+
+/// contact.sendRequest 的输入
+public struct ContactSendRequestInput {
+    public var userId: String
+    public var reason: String?
+
+    public init(userId: String, reason: String? = nil) {
+        self.userId = userId
+        self.reason = reason
+    }
+}
+
+/// contact.loadRequests 的输出
+public struct ContactLoadRequestsOutput {
+    public var items: [ContactRequest]
+
+    public init(items: [ContactRequest]) {
+        self.items = items
+    }
+}
+
+/// contact.acceptRequest 的输入
+public struct ContactAcceptRequestInput {
+    public var userId: String
+
+    public init(userId: String) {
+        self.userId = userId
+    }
+}
+
+/// contact.declineRequest 的输入
+public struct ContactDeclineRequestInput {
+    public var userId: String
+
+    public init(userId: String) {
+        self.userId = userId
+    }
+}
+
+/// contact.remove 的输入
+public struct ContactRemoveInput {
+    public var userId: String
+
+    public init(userId: String) {
+        self.userId = userId
+    }
+}
+
+/// group.loadJoined 的输入
+public struct GroupLoadJoinedInput {
+    public var cursor: String?
+
+    public init(cursor: String? = nil) {
+        self.cursor = cursor
+    }
+}
+
+/// group.loadJoined 的输出
+public struct GroupLoadJoinedOutput {
+    public var items: [Group]
+    public var nextCursor: String?
+
+    public init(items: [Group], nextCursor: String? = nil) {
+        self.items = items
+        self.nextCursor = nextCursor
+    }
+}
+
+/// group.fetchInfo 的输入
+public struct GroupFetchInfoInput {
+    public var groupId: String
+
+    public init(groupId: String) {
+        self.groupId = groupId
+    }
+}
+
+/// group.fetchInfo 的输出
+public struct GroupFetchInfoOutput {
+    public var group: Group
+
+    public init(group: Group) {
+        self.group = group
+    }
+}
+
+/// group.create 的输入
+public struct GroupCreateInput {
+    public var name: String
+    public var description: String?
+    public var memberIds: [String]
+    public var allowMemberInvite: Bool
+
+    public init(name: String, description: String? = nil, memberIds: [String], allowMemberInvite: Bool) {
+        self.name = name
+        self.description = description
+        self.memberIds = memberIds
+        self.allowMemberInvite = allowMemberInvite
+    }
+}
+
+/// group.create 的输出
+public struct GroupCreateOutput {
+    public var groupId: String
+
+    public init(groupId: String) {
+        self.groupId = groupId
+    }
+}
+
+/// group.updateInfo 的输入
+public struct GroupUpdateInfoInput {
+    public var groupId: String
+    public var name: String?
+    public var description: String?
+
+    public init(groupId: String, name: String? = nil, description: String? = nil) {
+        self.groupId = groupId
+        self.name = name
+        self.description = description
+    }
+}
+
+/// group.loadMembers 的输入
+public struct GroupLoadMembersInput {
+    public var groupId: String
+    public var cursor: String?
+
+    public init(groupId: String, cursor: String? = nil) {
+        self.groupId = groupId
+        self.cursor = cursor
+    }
+}
+
+/// group.loadMembers 的输出
+public struct GroupLoadMembersOutput {
+    public var items: [GroupMember]
+    public var nextCursor: String?
+
+    public init(items: [GroupMember], nextCursor: String? = nil) {
+        self.items = items
+        self.nextCursor = nextCursor
+    }
+}
+
+/// group.addMembers 的输入
+public struct GroupAddMembersInput {
+    public var groupId: String
+    public var userIds: [String]
+
+    public init(groupId: String, userIds: [String]) {
+        self.groupId = groupId
+        self.userIds = userIds
+    }
+}
+
+/// group.removeMembers 的输入
+public struct GroupRemoveMembersInput {
+    public var groupId: String
+    public var userIds: [String]
+
+    public init(groupId: String, userIds: [String]) {
+        self.groupId = groupId
+        self.userIds = userIds
+    }
+}
+
+/// group.leave 的输入
+public struct GroupLeaveInput {
+    public var groupId: String
+
+    public init(groupId: String) {
+        self.groupId = groupId
+    }
+}
+
+/// group.destroy 的输入
+public struct GroupDestroyInput {
+    public var groupId: String
+
+    public init(groupId: String) {
+        self.groupId = groupId
+    }
+}
+
+/// group.transferOwner 的输入
+public struct GroupTransferOwnerInput {
+    public var groupId: String
+    public var newOwnerId: String
+
+    public init(groupId: String, newOwnerId: String) {
+        self.groupId = groupId
+        self.newOwnerId = newOwnerId
+    }
+}
+
+/// members.select 的输入
+public struct MembersSelectInput {
+    public var source: CandidateSource
+    public var groupId: String?
+    public var preselected: [String]
+    public var excluded: [String]
+    public var min: Int
+    public var max: Int
+
+    public init(source: CandidateSource, groupId: String? = nil, preselected: [String], excluded: [String], min: Int, max: Int) {
+        self.source = source
+        self.groupId = groupId
+        self.preselected = preselected
+        self.excluded = excluded
+        self.min = min
+        self.max = max
+    }
+}
+
+/// members.select 的输出
+public struct MembersSelectOutput {
+    public var userIds: [String]
+
+    public init(userIds: [String]) {
+        self.userIds = userIds
+    }
+}
+
+/// contact.pick 的输入
+public struct ContactPickInput {
+    public var source: CandidateSource
+    public var groupId: String?
+
+    public init(source: CandidateSource, groupId: String? = nil) {
+        self.source = source
+        self.groupId = groupId
+    }
+}
+
+/// contact.pick 的输出
+public struct ContactPickOutput {
+    public var userId: String
+
+    public init(userId: String) {
+        self.userId = userId
+    }
+}
+
+/// media.pickImage 的输入
+public struct MediaPickImageInput {
+    public var maxCount: Int
+
+    public init(maxCount: Int) {
+        self.maxCount = maxCount
+    }
+}
+
+/// media.pickImage 的输出
+public struct MediaPickImageOutput {
+    public var files: [MediaFile]
+
+    public init(files: [MediaFile]) {
+        self.files = files
+    }
+}
+
+/// media.pickVideo 的输出
+public struct MediaPickVideoOutput {
+    public var file: MediaFile
+
+    public init(file: MediaFile) {
+        self.file = file
+    }
+}
+
+/// media.capture 的输入
+public struct MediaCaptureInput {
+    public var mode: CaptureMode
+
+    public init(mode: CaptureMode) {
+        self.mode = mode
+    }
+}
+
+/// media.capture 的输出
+public struct MediaCaptureOutput {
+    public var file: MediaFile
+
+    public init(file: MediaFile) {
+        self.file = file
+    }
+}
+
+/// file.pick 的输出
+public struct FilePickOutput {
+    public var file: MediaFile
+
+    public init(file: MediaFile) {
+        self.file = file
+    }
+}
+
+/// location.pick 的输出
+public struct LocationPickOutput {
+    public var location: Location
+
+    public init(location: Location) {
+        self.location = location
+    }
+}
+
+/// location.view 的输入
+public struct LocationViewInput {
+    public var location: Location
+    public var messageId: String
+
+    public init(location: Location, messageId: String) {
+        self.location = location
+        self.messageId = messageId
+    }
+}
+
+/// voice.record 的输入
+public struct VoiceRecordInput {
+    public var maxDurationMs: Int
+
+    public init(maxDurationMs: Int) {
+        self.maxDurationMs = maxDurationMs
+    }
+}
+
+/// voice.record 的输出
+public struct VoiceRecordOutput {
+    public var file: MediaFile
+
+    public init(file: MediaFile) {
+        self.file = file
+    }
+}
+
+/// dialog.confirm 的输入
+public struct DialogConfirmInput {
+    public var title: String
+    public var message: String?
+    public var confirmText: String?
+    public var destructive: Bool
+
+    public init(title: String, message: String? = nil, confirmText: String? = nil, destructive: Bool) {
+        self.title = title
+        self.message = message
+        self.confirmText = confirmText
+        self.destructive = destructive
+    }
+}
+
+/// dialog.confirm 的输出
+public struct DialogConfirmOutput {
+    public var confirmed: Bool
+
+    public init(confirmed: Bool) {
+        self.confirmed = confirmed
+    }
+}
+
+/// contact.addFlow 的输入
+public struct ContactAddFlowInput {
+    public var userId: String
+
+    public init(userId: String) {
+        self.userId = userId
+    }
+}
+
+/// contact.addFlow 的会话数据（ctx.data）
+public struct ContactAddFlowData {
+    public var userId: String
+    public var reason: String?
+
+    public init(userId: String, reason: String? = nil) {
+        self.userId = userId
+        self.reason = reason
+    }
+}
+
+/// contact.removeFlow 的输入
+public struct ContactRemoveFlowInput {
+    public var userId: String
+
+    public init(userId: String) {
+        self.userId = userId
+    }
+}
+
+/// contact.removeFlow 的会话数据（ctx.data）
+public struct ContactRemoveFlowData {
+    public var userId: String
+
+    public init(userId: String) {
+        self.userId = userId
+    }
+}
+
+/// conversation.deleteFlow 的输入
+public struct ConversationDeleteFlowInput {
+    public var conversationId: String
+    public var type: ConversationType
+
+    public init(conversationId: String, type: ConversationType) {
+        self.conversationId = conversationId
+        self.type = type
+    }
+}
+
+/// conversation.deleteFlow 的会话数据（ctx.data）
+public struct ConversationDeleteFlowData {
+    public var conversationId: String
+    public var type: ConversationType
+
+    public init(conversationId: String, type: ConversationType) {
+        self.conversationId = conversationId
+        self.type = type
+    }
+}
+
+/// group.createFlow 的会话数据（ctx.data）
+public struct GroupCreateFlowData {
+    public var memberIds: [String]
+    public var name: String?
+    public var description: String?
+    public var allowMemberInvite: Bool
+    public var groupId: String?
+
+    public init(memberIds: [String], name: String? = nil, description: String? = nil, allowMemberInvite: Bool, groupId: String? = nil) {
+        self.memberIds = memberIds
+        self.name = name
+        self.description = description
+        self.allowMemberInvite = allowMemberInvite
+        self.groupId = groupId
+    }
+}
+
+/// group.createFlow 的输出
+public struct GroupCreateFlowOutput {
+    public var groupId: String
+
+    public init(groupId: String) {
+        self.groupId = groupId
+    }
+}
+
+/// group.inviteFlow 的输入
+public struct GroupInviteFlowInput {
+    public var groupId: String
+
+    public init(groupId: String) {
+        self.groupId = groupId
+    }
+}
+
+/// group.inviteFlow 的会话数据（ctx.data）
+public struct GroupInviteFlowData {
+    public var groupId: String
+    public var userIds: [String]
+
+    public init(groupId: String, userIds: [String]) {
+        self.groupId = groupId
+        self.userIds = userIds
+    }
+}
+
+/// group.kickFlow 的输入
+public struct GroupKickFlowInput {
+    public var groupId: String
+
+    public init(groupId: String) {
+        self.groupId = groupId
+    }
+}
+
+/// group.kickFlow 的会话数据（ctx.data）
+public struct GroupKickFlowData {
+    public var groupId: String
+    public var userIds: [String]
+
+    public init(groupId: String, userIds: [String]) {
+        self.groupId = groupId
+        self.userIds = userIds
+    }
+}
+
+/// group.leaveFlow 的输入
+public struct GroupLeaveFlowInput {
+    public var groupId: String
+
+    public init(groupId: String) {
+        self.groupId = groupId
+    }
+}
+
+/// group.leaveFlow 的会话数据（ctx.data）
+public struct GroupLeaveFlowData {
+    public var groupId: String
+
+    public init(groupId: String) {
+        self.groupId = groupId
+    }
+}
+
+/// group.destroyFlow 的输入
+public struct GroupDestroyFlowInput {
+    public var groupId: String
+
+    public init(groupId: String) {
+        self.groupId = groupId
+    }
+}
+
+/// group.destroyFlow 的会话数据（ctx.data）
+public struct GroupDestroyFlowData {
+    public var groupId: String
+
+    public init(groupId: String) {
+        self.groupId = groupId
+    }
+}
+
+/// group.transferFlow 的输入
+public struct GroupTransferFlowInput {
+    public var groupId: String
+
+    public init(groupId: String) {
+        self.groupId = groupId
+    }
+}
+
+/// group.transferFlow 的会话数据（ctx.data）
+public struct GroupTransferFlowData {
+    public var groupId: String
+    public var newOwnerId: String?
+
+    public init(groupId: String, newOwnerId: String? = nil) {
+        self.groupId = groupId
+        self.newOwnerId = newOwnerId
+    }
+}
+
+/// message.sendImageFlow 的输入
+public struct MessageSendImageFlowInput {
+    public var conversationId: String
+    public var type: ConversationType
+
+    public init(conversationId: String, type: ConversationType) {
+        self.conversationId = conversationId
+        self.type = type
+    }
+}
+
+/// message.sendImageFlow 的会话数据（ctx.data）
+public struct MessageSendImageFlowData {
+    public var conversationId: String
+    public var type: ConversationType
+    public var files: [MediaFile]
+
+    public init(conversationId: String, type: ConversationType, files: [MediaFile]) {
+        self.conversationId = conversationId
+        self.type = type
+        self.files = files
+    }
+}
+
+/// message.sendVideoFlow 的输入
+public struct MessageSendVideoFlowInput {
+    public var conversationId: String
+    public var type: ConversationType
+
+    public init(conversationId: String, type: ConversationType) {
+        self.conversationId = conversationId
+        self.type = type
+    }
+}
+
+/// message.sendVideoFlow 的会话数据（ctx.data）
+public struct MessageSendVideoFlowData {
+    public var conversationId: String
+    public var type: ConversationType
+    public var file: MediaFile?
+
+    public init(conversationId: String, type: ConversationType, file: MediaFile? = nil) {
+        self.conversationId = conversationId
+        self.type = type
+        self.file = file
+    }
+}
+
+/// message.sendCaptureFlow 的输入
+public struct MessageSendCaptureFlowInput {
+    public var conversationId: String
+    public var type: ConversationType
+
+    public init(conversationId: String, type: ConversationType) {
+        self.conversationId = conversationId
+        self.type = type
+    }
+}
+
+/// message.sendCaptureFlow 的会话数据（ctx.data）
+public struct MessageSendCaptureFlowData {
+    public var conversationId: String
+    public var type: ConversationType
+    public var file: MediaFile?
+
+    public init(conversationId: String, type: ConversationType, file: MediaFile? = nil) {
+        self.conversationId = conversationId
+        self.type = type
+        self.file = file
+    }
+}
+
+/// message.sendFileFlow 的输入
+public struct MessageSendFileFlowInput {
+    public var conversationId: String
+    public var type: ConversationType
+
+    public init(conversationId: String, type: ConversationType) {
+        self.conversationId = conversationId
+        self.type = type
+    }
+}
+
+/// message.sendFileFlow 的会话数据（ctx.data）
+public struct MessageSendFileFlowData {
+    public var conversationId: String
+    public var type: ConversationType
+    public var file: MediaFile?
+
+    public init(conversationId: String, type: ConversationType, file: MediaFile? = nil) {
+        self.conversationId = conversationId
+        self.type = type
+        self.file = file
+    }
+}
+
+/// message.sendLocationFlow 的输入
+public struct MessageSendLocationFlowInput {
+    public var conversationId: String
+    public var type: ConversationType
+
+    public init(conversationId: String, type: ConversationType) {
+        self.conversationId = conversationId
+        self.type = type
+    }
+}
+
+/// message.sendLocationFlow 的会话数据（ctx.data）
+public struct MessageSendLocationFlowData {
+    public var conversationId: String
+    public var type: ConversationType
+    public var location: Location?
+
+    public init(conversationId: String, type: ConversationType, location: Location? = nil) {
+        self.conversationId = conversationId
+        self.type = type
+        self.location = location
+    }
+}
+
+/// message.sendCardFlow 的输入
+public struct MessageSendCardFlowInput {
+    public var conversationId: String
+    public var type: ConversationType
+
+    public init(conversationId: String, type: ConversationType) {
+        self.conversationId = conversationId
+        self.type = type
+    }
+}
+
+/// message.sendCardFlow 的会话数据（ctx.data）
+public struct MessageSendCardFlowData {
+    public var conversationId: String
+    public var type: ConversationType
+    public var userId: String?
+
+    public init(conversationId: String, type: ConversationType, userId: String? = nil) {
+        self.conversationId = conversationId
+        self.type = type
+        self.userId = userId
+    }
+}
+
+/// message.sendVoiceFlow 的输入
+public struct MessageSendVoiceFlowInput {
+    public var conversationId: String
+    public var type: ConversationType
+
+    public init(conversationId: String, type: ConversationType) {
+        self.conversationId = conversationId
+        self.type = type
+    }
+}
+
+/// message.sendVoiceFlow 的会话数据（ctx.data）
+public struct MessageSendVoiceFlowData {
+    public var conversationId: String
+    public var type: ConversationType
+    public var file: MediaFile?
+
+    public init(conversationId: String, type: ConversationType, file: MediaFile? = nil) {
+        self.conversationId = conversationId
+        self.type = type
+        self.file = file
+    }
+}
+
+/// message.recallFlow 的输入
+public struct MessageRecallFlowInput {
+    public var messageId: String
+
+    public init(messageId: String) {
+        self.messageId = messageId
+    }
+}
+
+/// message.recallFlow 的会话数据（ctx.data）
+public struct MessageRecallFlowData {
+    public var messageId: String
+
+    public init(messageId: String) {
+        self.messageId = messageId
+    }
+}
+
+/// conversation.tap 的载荷
+public struct ConversationTapPayload {
+    public var conversationId: String
+    public var type: ConversationType
+
+    public init(conversationId: String, type: ConversationType) {
+        self.conversationId = conversationId
+        self.type = type
+    }
+}
+
+/// conversation.longPress 的载荷
+public struct ConversationLongPressPayload {
+    public var conversationId: String
+    public var type: ConversationType
+
+    public init(conversationId: String, type: ConversationType) {
+        self.conversationId = conversationId
+        self.type = type
+    }
+}
+
+/// contact.tap 的载荷
+public struct ContactTapPayload {
+    public var userId: String
+
+    public init(userId: String) {
+        self.userId = userId
+    }
+}
+
+/// contactRequest.tap 的载荷
+public struct ContactRequestTapPayload {
+    public var userId: String
+
+    public init(userId: String) {
+        self.userId = userId
+    }
+}
+
+/// groupMember.tap 的载荷
+public struct GroupMemberTapPayload {
+    public var groupId: String
+    public var userId: String
+
+    public init(groupId: String, userId: String) {
+        self.groupId = groupId
+        self.userId = userId
+    }
+}
+
+/// message.avatarTap 的载荷
+public struct MessageAvatarTapPayload {
+    public var conversationId: String
+    public var userId: String
+
+    public init(conversationId: String, userId: String) {
+        self.conversationId = conversationId
+        self.userId = userId
+    }
+}
+
+/// message.tap 的载荷
+public struct MessageTapPayload {
+    public var messageId: String
+
+    public init(messageId: String) {
+        self.messageId = messageId
+    }
+}
+
+/// message.longPress 的载荷
+public struct MessageLongPressPayload {
+    public var messageId: String
+
+    public init(messageId: String) {
+        self.messageId = messageId
+    }
+}
+
+/// chat.infoTap 的载荷
+public struct ChatInfoTapPayload {
+    public var conversationId: String
+    public var type: ConversationType
+
+    public init(conversationId: String, type: ConversationType) {
+        self.conversationId = conversationId
+        self.type = type
+    }
+}
+
+/// userProfile.addContact 的载荷
+public struct UserProfileAddContactPayload {
+    public var userId: String
+
+    public init(userId: String) {
+        self.userId = userId
+    }
+}
+
+/// userProfile.sendMessage 的载荷
+public struct UserProfileSendMessagePayload {
+    public var userId: String
+
+    public init(userId: String) {
+        self.userId = userId
+    }
+}
+
+/// groupDetail.membersTap 的载荷
+public struct GroupDetailMembersTapPayload {
+    public var groupId: String
+
+    public init(groupId: String) {
+        self.groupId = groupId
+    }
+}
+
+/// composer.plusAction 的载荷
+public struct ComposerPlusActionPayload {
+    public var actionId: String
+    public var conversationId: String
+    public var type: ConversationType
+
+    public init(actionId: String, conversationId: String, type: ConversationType) {
+        self.actionId = actionId
+        self.conversationId = conversationId
+        self.type = type
+    }
+}
+
+/// flow.completed 的载荷
+public struct FlowCompletedPayload {
+    public var flow: String
+    public var sessionId: String
+
+    public init(flow: String, sessionId: String) {
+        self.flow = flow
+        self.sessionId = sessionId
+    }
+}
+
+/// flow.cancelled 的载荷
+public struct FlowCancelledPayload {
+    public var flow: String
+    public var sessionId: String
+
+    public init(flow: String, sessionId: String) {
+        self.flow = flow
+        self.sessionId = sessionId
+    }
+}
+
+/// flow.failed 的载荷
+public struct FlowFailedPayload {
+    public var flow: String
+    public var sessionId: String
+    public var errorCode: String
+    public var errorMessage: String?
+
+    public init(flow: String, sessionId: String, errorCode: String, errorMessage: String? = nil) {
+        self.flow = flow
+        self.sessionId = sessionId
+        self.errorCode = errorCode
+        self.errorMessage = errorMessage
+    }
+}
+
+/// op.started 的载荷
+public struct OpStartedPayload {
+    public var op: String
+
+    public init(op: String) {
+        self.op = op
+    }
+}
+
+/// op.finished 的载荷
+public struct OpFinishedPayload {
+    public var op: String
+    public var errorCode: String?
+
+    public init(op: String, errorCode: String? = nil) {
+        self.op = op
+        self.errorCode = errorCode
+    }
+}
+
+/// feature.unavailable 的载荷
+public struct FeatureUnavailablePayload {
+    public var feature: String
+
+    public init(feature: String) {
+        self.feature = feature
+    }
+}
+
+/// feature.custom 的载荷
+public struct FeatureCustomPayload {
+    public var actionId: String
+
+    public init(actionId: String) {
+        self.actionId = actionId
+    }
+}
+
+/// permission.denied 的载荷
+public struct PermissionDeniedPayload {
+    public var permission: PermissionKind
+
+    public init(permission: PermissionKind) {
+        self.permission = permission
+    }
+}
+
+/// feedback 的载荷
+public struct FeedbackPayload {
+    public var kind: String
+    public var messageKey: String
+
+    public init(kind: String, messageKey: String) {
+        self.kind = kind
+        self.messageKey = messageKey
+    }
+}
+
+/// connection.changed 的载荷
+public struct ConnectionChangedPayload {
+    public var state: ConnectionState
+
+    public init(state: ConnectionState) {
+        self.state = state
+    }
+}
+
+public enum Ops {
+    public static let authLogin = Op<AuthLoginInput, Void>("auth.login")
+    public static let authLogout = Op<Void, Void>("auth.logout")
+    public static let conversationLoadList = Op<ConversationLoadListInput, ConversationLoadListOutput>("conversation.loadList")
+    public static let conversationDelete = Op<ConversationDeleteInput, Void>("conversation.delete")
+    public static let conversationMarkRead = Op<ConversationMarkReadInput, Void>("conversation.markRead")
+    public static let conversationSetPinned = Op<ConversationSetPinnedInput, Void>("conversation.setPinned")
+    public static let conversationSetMuted = Op<ConversationSetMutedInput, Void>("conversation.setMuted")
+    public static let messageSend = Op<MessageSendInput, MessageSendOutput>("message.send")
+    public static let messageResend = Op<MessageResendInput, MessageResendOutput>("message.resend")
+    public static let messageLoadHistory = Op<MessageLoadHistoryInput, MessageLoadHistoryOutput>("message.loadHistory")
+    public static let messageRecall = Op<MessageRecallInput, Void>("message.recall")
+    public static let messageDelete = Op<MessageDeleteInput, Void>("message.delete")
+    public static let messageSendReadAck = Op<MessageSendReadAckInput, Void>("message.sendReadAck")
+    public static let messageDownloadAttachment = Op<MessageDownloadAttachmentInput, MessageDownloadAttachmentOutput>("message.downloadAttachment")
+    public static let contactLoadList = Op<Void, ContactLoadListOutput>("contact.loadList")
+    public static let contactSearchUser = Op<ContactSearchUserInput, ContactSearchUserOutput>("contact.searchUser")
+    public static let contactSendRequest = Op<ContactSendRequestInput, Void>("contact.sendRequest")
+    public static let contactLoadRequests = Op<Void, ContactLoadRequestsOutput>("contact.loadRequests")
+    public static let contactAcceptRequest = Op<ContactAcceptRequestInput, Void>("contact.acceptRequest")
+    public static let contactDeclineRequest = Op<ContactDeclineRequestInput, Void>("contact.declineRequest")
+    public static let contactRemove = Op<ContactRemoveInput, Void>("contact.remove")
+    public static let groupLoadJoined = Op<GroupLoadJoinedInput, GroupLoadJoinedOutput>("group.loadJoined")
+    public static let groupFetchInfo = Op<GroupFetchInfoInput, GroupFetchInfoOutput>("group.fetchInfo")
+    public static let groupCreate = Op<GroupCreateInput, GroupCreateOutput>("group.create")
+    public static let groupUpdateInfo = Op<GroupUpdateInfoInput, Void>("group.updateInfo")
+    public static let groupLoadMembers = Op<GroupLoadMembersInput, GroupLoadMembersOutput>("group.loadMembers")
+    public static let groupAddMembers = Op<GroupAddMembersInput, Void>("group.addMembers")
+    public static let groupRemoveMembers = Op<GroupRemoveMembersInput, Void>("group.removeMembers")
+    public static let groupLeave = Op<GroupLeaveInput, Void>("group.leave")
+    public static let groupDestroy = Op<GroupDestroyInput, Void>("group.destroy")
+    public static let groupTransferOwner = Op<GroupTransferOwnerInput, Void>("group.transferOwner")
+    public static let membersSelect = Op<MembersSelectInput, MembersSelectOutput>("members.select")
+    public static let contactPick = Op<ContactPickInput, ContactPickOutput>("contact.pick")
+    public static let mediaPickImage = Op<MediaPickImageInput, MediaPickImageOutput>("media.pickImage")
+    public static let mediaPickVideo = Op<Void, MediaPickVideoOutput>("media.pickVideo")
+    public static let mediaCapture = Op<MediaCaptureInput, MediaCaptureOutput>("media.capture")
+    public static let filePick = Op<Void, FilePickOutput>("file.pick")
+    public static let locationPick = Op<Void, LocationPickOutput>("location.pick")
+    public static let locationView = Op<LocationViewInput, Void>("location.view")
+    public static let voiceRecord = Op<VoiceRecordInput, VoiceRecordOutput>("voice.record")
+    public static let dialogConfirm = Op<DialogConfirmInput, DialogConfirmOutput>("dialog.confirm")
+    public static let contactAddFlow = Op<ContactAddFlowInput, Void>("contact.addFlow")
+    public static let contactRemoveFlow = Op<ContactRemoveFlowInput, Void>("contact.removeFlow")
+    public static let conversationDeleteFlow = Op<ConversationDeleteFlowInput, Void>("conversation.deleteFlow")
+    public static let groupCreateFlow = Op<Void, GroupCreateFlowOutput>("group.createFlow")
+    public static let groupInviteFlow = Op<GroupInviteFlowInput, Void>("group.inviteFlow")
+    public static let groupKickFlow = Op<GroupKickFlowInput, Void>("group.kickFlow")
+    public static let groupLeaveFlow = Op<GroupLeaveFlowInput, Void>("group.leaveFlow")
+    public static let groupDestroyFlow = Op<GroupDestroyFlowInput, Void>("group.destroyFlow")
+    public static let groupTransferFlow = Op<GroupTransferFlowInput, Void>("group.transferFlow")
+    public static let messageSendImageFlow = Op<MessageSendImageFlowInput, Void>("message.sendImageFlow")
+    public static let messageSendVideoFlow = Op<MessageSendVideoFlowInput, Void>("message.sendVideoFlow")
+    public static let messageSendCaptureFlow = Op<MessageSendCaptureFlowInput, Void>("message.sendCaptureFlow")
+    public static let messageSendFileFlow = Op<MessageSendFileFlowInput, Void>("message.sendFileFlow")
+    public static let messageSendLocationFlow = Op<MessageSendLocationFlowInput, Void>("message.sendLocationFlow")
+    public static let messageSendCardFlow = Op<MessageSendCardFlowInput, Void>("message.sendCardFlow")
+    public static let messageSendVoiceFlow = Op<MessageSendVoiceFlowInput, Void>("message.sendVoiceFlow")
+    public static let messageRecallFlow = Op<MessageRecallFlowInput, Void>("message.recallFlow")
+}
+
+public enum Intents {
+    public static let conversationTap = Intent<ConversationTapPayload>("conversation.tap")
+    public static let conversationLongPress = Intent<ConversationLongPressPayload>("conversation.longPress")
+    public static let contactTap = Intent<ContactTapPayload>("contact.tap")
+    public static let contactRequestTap = Intent<ContactRequestTapPayload>("contactRequest.tap")
+    public static let groupMemberTap = Intent<GroupMemberTapPayload>("groupMember.tap")
+    public static let messageAvatarTap = Intent<MessageAvatarTapPayload>("message.avatarTap")
+    public static let messageTap = Intent<MessageTapPayload>("message.tap")
+    public static let messageLongPress = Intent<MessageLongPressPayload>("message.longPress")
+    public static let chatInfoTap = Intent<ChatInfoTapPayload>("chat.infoTap")
+    public static let userProfileAddContact = Intent<UserProfileAddContactPayload>("userProfile.addContact")
+    public static let userProfileSendMessage = Intent<UserProfileSendMessagePayload>("userProfile.sendMessage")
+    public static let groupDetailMembersTap = Intent<GroupDetailMembersTapPayload>("groupDetail.membersTap")
+    public static let composerPlusAction = Intent<ComposerPlusActionPayload>("composer.plusAction")
+    public static let contactsAddTap = Intent<Void>("contacts.addTap")
+    public static let conversationsCreateGroupTap = Intent<Void>("conversations.createGroupTap")
+}
+
+public enum PageIds {
+    /// 会话列表
+    public static let conversationList = "conversationList"
+    /// 聊天页（单聊、群聊）
+    public static let chat = "chat"
+    /// 通讯录
+    public static let contactList = "contactList"
+    /// 好友申请列表
+    public static let contactRequestList = "contactRequestList"
+    /// 用户资料
+    public static let userProfile = "userProfile"
+    /// 群详情
+    public static let groupDetail = "groupDetail"
+    /// 群成员列表
+    public static let groupMemberList = "groupMemberList"
+    /// 群列表
+    public static let groupList = "groupList"
+    /// 选择成员
+    public static let memberSelect = "memberSelect"
+    /// 选择联系人（单选）
+    public static let contactPick = "contactPick"
+    /// 填写好友申请附言
+    public static let requestCompose = "requestCompose"
+    /// 填写群名称和简介
+    public static let groupInfoForm = "groupInfoForm"
+    /// 示例位置页
+    public static let locationExample = "locationExample"
+    /// 按住说话浮层
+    public static let voiceRecorder = "voiceRecorder"
+    /// 确认框
+    public static let confirmDialog = "confirmDialog"
+}
+
+public enum EventNames {
+    /// 另带流程输出
+    public static let flowCompleted = "flow.completed"
+    public static let flowCancelled = "flow.cancelled"
+    public static let flowFailed = "flow.failed"
+    /// 另带输入
+    public static let opStarted = "op.started"
+    /// 另带输出
+    public static let opFinished = "op.finished"
+    /// 后续期入口被点击
+    public static let featureUnavailable = "feature.unavailable"
+    /// kit 内置占位行为被触发，另带当前页面上下文
+    public static let featureCustom = "feature.custom"
+    public static let permissionDenied = "permission.denied"
+    /// kit 不直接弹 toast，由宿主处理
+    public static let feedback = "feedback"
+    public static let connectionChanged = "connection.changed"
+    /// kit 会先尝试通过 tokenProvider 续期
+    public static let authTokenWillExpire = "auth.tokenWillExpire"
+    public static let authTokenExpired = "auth.tokenExpired"
+}
+
+public enum FeatureIds {
+    /// 转发
+    public static let messageForward = "message.forward"
+    /// 多选
+    public static let messageMultiSelect = "message.multiSelect"
+    /// 表情回应
+    public static let messageReaction = "message.reaction"
+    /// 翻译
+    public static let messageTranslate = "message.translate"
+    /// 消息置顶
+    public static let messagePin = "message.pin"
+    /// 编辑
+    public static let messageEdit = "message.edit"
+    /// 举报
+    public static let messageReport = "message.report"
+    /// 话题
+    public static let messageThread = "message.thread"
+    /// 快捷回复
+    public static let quickReply = "quickReply"
+    /// 语音通话
+    public static let callAudio = "call.audio"
+    /// 视频通话
+    public static let callVideo = "call.video"
+}
+
+public enum SlotIds {
+    /// 气泡上方
+    public static let messageBubbleTop = "message.bubbleTop"
+    /// 气泡下方（如表情回应）
+    public static let messageBubbleBottom = "message.bubbleBottom"
+    /// 消息状态区域
+    public static let messageStatus = "message.status"
+    /// 输入框上方（如引用预览）
+    public static let composerTop = "composer.top"
+    /// 输入框下方
+    public static let composerBottom = "composer.bottom"
+    /// 会话列表项右侧
+    public static let conversationItemTrailing = "conversation.itemTrailing"
+    /// 聊天页顶部横幅
+    public static let chatBanner = "chat.banner"
+}
+
+public enum ActionListIds {
+    /// 加号面板，网格分页，默认每行 4 个、每页 2 行
+    public static let composerPlus = "composer.plus"
+    /// 消息长按菜单
+    public static let messageLongPress = "message.longPress"
+    /// 会话长按菜单
+    public static let conversationLongPress = "conversation.longPress"
+    /// 会话侧滑（移动端）
+    public static let conversationSwipe = "conversation.swipe"
+    /// 聊天页标题栏
+    public static let chatHeaderActions = "chat.headerActions"
+    /// 用户资料页操作
+    public static let userProfileActions = "userProfile.actions"
+    /// 群详情页操作
+    public static let groupDetailActions = "groupDetail.actions"
+}
+
+public enum MessageTypeIds {
+    /// 文字
+    public static let text = "text"
+    /// 图片
+    public static let image = "image"
+    /// 语音
+    public static let voice = "voice"
+    /// 视频
+    public static let video = "video"
+    /// 文件
+    public static let file = "file"
+    /// 位置，消息体为 latitude、longitude、address、buildingName，扩展字段 coordType = gcj02，可选 thumbnailUrl
+    public static let location = "location"
+    /// 名片
+    public static let userCard = "userCard"
+}
+
+public enum BuiltinPluginIds {
+    /// 示例位置页、默认位置气泡、location.view 提示；可被地图插件替换
+    public static let location = "builtin.location"
+    /// 名片消息的选择、发送和气泡
+    public static let card = "builtin.card"
+    /// 文件消息的选择、发送、气泡和打开
+    public static let file = "builtin.file"
+    /// 图片、视频、拍摄的选择、发送和气泡
+    public static let media = "builtin.media"
+    /// 录音、发送、语音气泡和播放
+    public static let voice = "builtin.voice"
+}
+
+public enum ContactAddFlowSteps {
+    public static let compose = "compose"
+    public static let send = "send"
+}
+
+public enum ContactRemoveFlowSteps {
+    public static let confirm = "confirm"
+    public static let remove = "remove"
+}
+
+public enum ConversationDeleteFlowSteps {
+    public static let confirm = "confirm"
+    public static let delete = "delete"
+}
+
+public enum GroupCreateFlowSteps {
+    public static let selectMembers = "selectMembers"
+    public static let fillInfo = "fillInfo"
+    public static let create = "create"
+    public static let openChat = "openChat"
+}
+
+public enum GroupInviteFlowSteps {
+    public static let selectMembers = "selectMembers"
+    public static let add = "add"
+}
+
+public enum GroupKickFlowSteps {
+    public static let selectMembers = "selectMembers"
+    public static let confirm = "confirm"
+    public static let remove = "remove"
+}
+
+public enum GroupLeaveFlowSteps {
+    public static let confirm = "confirm"
+    public static let leave = "leave"
+    public static let exitToList = "exitToList"
+}
+
+public enum GroupDestroyFlowSteps {
+    public static let confirm = "confirm"
+    public static let destroy = "destroy"
+    public static let exitToList = "exitToList"
+}
+
+public enum GroupTransferFlowSteps {
+    public static let selectMember = "selectMember"
+    public static let confirm = "confirm"
+    public static let transfer = "transfer"
+}
+
+public enum MessageSendImageFlowSteps {
+    public static let pick = "pick"
+    public static let send = "send"
+}
+
+public enum MessageSendVideoFlowSteps {
+    public static let pick = "pick"
+    public static let send = "send"
+}
+
+public enum MessageSendCaptureFlowSteps {
+    public static let capture = "capture"
+    public static let send = "send"
+}
+
+public enum MessageSendFileFlowSteps {
+    public static let pick = "pick"
+    public static let send = "send"
+}
+
+public enum MessageSendLocationFlowSteps {
+    public static let pick = "pick"
+    public static let send = "send"
+}
+
+public enum MessageSendCardFlowSteps {
+    public static let pick = "pick"
+    public static let confirm = "confirm"
+    public static let send = "send"
+}
+
+public enum MessageSendVoiceFlowSteps {
+    public static let record = "record"
+    public static let send = "send"
+}
+
+public enum MessageRecallFlowSteps {
+    public static let confirm = "confirm"
+    public static let recall = "recall"
+}
+
+public enum ComposerPlusActions {
+    /// 相册
+    public static let image = "image"
+    /// 拍摄
+    public static let camera = "camera"
+    /// 视频
+    public static let video = "video"
+    /// 文件
+    public static let file = "file"
+    /// 位置
+    public static let location = "location"
+    /// 名片
+    public static let card = "card"
+    /// 快捷回复
+    public static let quickReply = "quickReply"
+    /// 语音通话
+    public static let callAudio = "callAudio"
+    /// 视频通话
+    public static let callVideo = "callVideo"
+}
+
+public enum MessageLongPressActions {
+    /// 复制
+    public static let copy = "copy"
+    /// 引用
+    public static let reply = "reply"
+    /// 撤回
+    public static let recall = "recall"
+    /// 删除
+    public static let delete = "delete"
+    /// 转发
+    public static let forward = "forward"
+    /// 多选
+    public static let multiSelect = "multiSelect"
+    /// 表情回应
+    public static let reaction = "reaction"
+    /// 翻译
+    public static let translate = "translate"
+    /// 置顶
+    public static let pin = "pin"
+    /// 编辑
+    public static let edit = "edit"
+    /// 举报
+    public static let report = "report"
+    /// 话题
+    public static let thread = "thread"
+}
+
+public enum ConversationLongPressActions {
+    /// 置顶
+    public static let pin = "pin"
+    /// 免打扰
+    public static let mute = "mute"
+    /// 标为已读
+    public static let markRead = "markRead"
+    /// 删除
+    public static let delete = "delete"
+}
+
+public enum ConversationSwipeActions {
+    /// 置顶
+    public static let pin = "pin"
+    /// 免打扰
+    public static let mute = "mute"
+    /// 删除
+    public static let delete = "delete"
+}
+
+public enum ChatHeaderActionsActions {
+    /// 语音通话
+    public static let callAudio = "callAudio"
+    /// 视频通话
+    public static let callVideo = "callVideo"
+}
+
+public enum UserProfileActionsActions {
+    /// 发消息
+    public static let sendMessage = "sendMessage"
+    /// 加好友
+    public static let addContact = "addContact"
+    /// 删除好友
+    public static let removeContact = "removeContact"
+}
+
+public enum GroupDetailActionsActions {
+    /// 邀请成员
+    public static let invite = "invite"
+    /// 移除成员
+    public static let kick = "kick"
+    /// 转让群主
+    public static let transfer = "transfer"
+    /// 话题
+    public static let thread = "thread"
+    /// 退出群聊
+    public static let leave = "leave"
+    /// 解散群聊
+    public static let destroy = "destroy"
+}

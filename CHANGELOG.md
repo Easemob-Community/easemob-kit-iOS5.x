@@ -2,6 +2,24 @@
 
 所有 `EMKit`（环信 UIKit 5.x iOS 端）的重要变更均记录在本文件中。
 
+## [0.2.0] - 2026-12-20
+
+- **修改人**：dujiepeng
+- **修改时间**：2026-12-20
+- **修改版本**：`0.2.0`
+- **修改内容**：
+  1. **设计稿视觉体系全量对齐**：升级 `EMKitTheme` 默认色板至设计稿翡翠绿（`#0E8A78`）+ 浅灰绿背景（`#F2F5F4`）+ 纯白卡片（`#FFFFFF`），新增 `EMAvatarView`、`EMSearchBarView`、`EMToast` 与统一导航/TabBar 外观。
+  2. **聊天页交互与气泡全面重构（`ChatViewController`）**：
+     - 完整支持键盘高度动态跟随、进入聊天隐藏底部 TabBar、拖拽/点击空白收起键盘与加号面板；
+     - 气泡补齐左右头像、己方翡翠绿微直角气泡与对方白底细边框气泡，修复自定义名片气泡外框露边；
+     - 改为**长按**弹出消息操作菜单，单击支持图片全屏预览、语音播放、位置查看、名片跳转；
+     - 底部栏补齐语音按住说话录制、表情快捷输入、动态「`+` / 发送」按钮，重绘 4×2 加号面板并接通系统 `PHPickerViewController`（图片/视频）、相机、`UIDocumentPickerViewController` 真实发送。
+  3. **会话列表、通讯录、真搜索加好友与多选建群重构**：
+     - 会话列表新增搜索栏、下拉刷新、红底未读角标、置顶高亮与删除二次确认；
+     - 新增 `AddContactViewController`（调用 `Ops.contactSearchUser` 真模糊搜索加好友）、`CreateGroupViewController`（勾选好友发起群聊）、`StartSingleChatViewController`；
+     - 好友申请页直接展示「同意 / 拒绝」按钮与完整申请理由，用户资料与群详情页危险操作补齐二次确认弹窗。
+  4. **主 Tab 容器扩展**：`EMKitTabBarController` 支持传入可选「我的」Tab 视图控制器并实时同步未读角标。
+
 ## [0.1.0] - 2026-12-20
 
 - **修改人**：iOS 端主程

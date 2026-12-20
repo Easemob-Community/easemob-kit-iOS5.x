@@ -3,14 +3,16 @@ import UIKit
 
 // MARK: - UIKit 开箱即用主 Tab 容器
 
-/// EMKit 开箱即用主界面：包含“会话”与“通讯录”两个 Tab
+/// EMKit 开箱即用主界面：包含「消息」「通讯录」与可选「我的」Tab，统一应用翡翠绿设计稿外观
 @MainActor
 public final class EMKitTabBarController: UITabBarController {
 
     private let kit: Kit
+    private let profileViewController: UIViewController?
 
-    public init(kit: Kit = .shared) {
+    public init(kit: Kit = .shared, profileViewController: UIViewController? = nil) {
         self.kit = kit
+        self.profileViewController = profileViewController
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -21,23 +23,46 @@ public final class EMKitTabBarController: UITabBarController {
     public override func viewDidLoad() {
         super.viewDidLoad()
 
+        // 统一配置设计稿翡翠绿底部 TabBar 外观
+        let tabAppearance = UITabBarAppearance()
+        tabAppearance.configureWithOpaqueBackground()
+        tabAppearance.backgroundColor = kit.theme.surfaceColor
+        tabAppearance.shadowColor = kit.theme.lineColor
+        tabBar.standardAppearance = tabAppearance
+        tabBar.scrollEdgeAppearance = tabAppearance
+        tabBar.tintColor = kit.theme.primaryColor
+        tabBar.unselectedItemTintColor = kit.theme.mutedColor
+
         let convVC = ConversationListViewController(kit: kit)
         let convNav = UINavigationController(rootViewController: convVC)
+        kit.theme.applyNavigationBarAppearance(to: convNav)
         convNav.tabBarItem = UITabBarItem(
-            title: "会话",
-            image: UIImage(systemName: "bubble.left.and.bubble.right"),
-            selectedImage: UIImage(systemName: "bubble.left.and.bubble.right.fill")
+            title: "消息",
+            image: UIImage(systemName: "message"),
+            selectedImage: UIImage(systemName: "message.fill")
         )
 
         let contactVC = ContactListViewController(kit: kit)
         let contactNav = UINavigationController(rootViewController: contactVC)
+        kit.theme.applyNavigationBarAppearance(to: contactNav)
         contactNav.tabBarItem = UITabBarItem(
             title: "通讯录",
             image: UIImage(systemName: "person.2"),
             selectedImage: UIImage(systemName: "person.2.fill")
         )
 
-        viewControllers = [convNav, contactNav]
+        var tabs: [UIViewController] = [convNav, contactNav]
+        if let profileVC = profileViewController {
+            let profileNav = UINavigationController(rootViewController: profileVC)
+            kit.theme.applyNavigationBarAppearance(to: profileNav)
+            profileNav.tabBarItem = UITabBarItem(
+                title: "我的",
+                image: UIImage(systemName: "person.crop.circle"),
+                selectedImage: UIImage(systemName: "person.crop.circle.fill")
+            )
+            tabs.append(profileNav)
+        }
+        viewControllers = tabs
     }
 }
 

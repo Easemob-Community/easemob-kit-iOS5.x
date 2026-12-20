@@ -4,8 +4,8 @@ import UIKit
 
 /// EMKit 版本号常量
 public enum EMKitVersion {
-    /// 当前语义化版本（一期正式版 0.1.0）
-    public static let current = "0.1.0"
+    /// 当前语义化版本（0.2.0：UI 与交互全面对齐设计稿）
+    public static let current = "0.2.0"
 }
 
 // MARK: - Catalog 模型便利扩展
@@ -243,31 +243,46 @@ public struct KitAction: @unchecked Sendable {
 
 // MARK: - 主题 Token
 
-/// 主题视觉令牌配置，支持宿主在 setup 时注入
+/// 主题视觉令牌配置，支持宿主在 setup 时注入（默认对齐设计稿翡翠绿 + 浅灰白画板）
 public struct EMKitTheme: @unchecked Sendable {
-    /// 品牌主色
+    /// 品牌主色（设计稿 --s-brand: #0E8A78）
     public var primaryColor: UIColor
-    /// 发送方气泡背景色
+    /// 发送方气泡背景色（默认翡翠绿）
     public var outgoingBubbleColor: UIColor
-    /// 接收方气泡背景色
+    /// 接收方气泡背景色（默认纯白）
     public var incomingBubbleColor: UIColor
     /// 发送方文字颜色
     public var outgoingTextColor: UIColor
-    /// 接收方文字颜色
+    /// 接收方文字颜色（设计稿 --s-ink: #16201E）
     public var incomingTextColor: UIColor
-    /// 页面背景色
+    /// 页面背景色（设计稿 --s-bg: #F2F5F4）
     public var backgroundColor: UIColor
+    /// 卡片与列表行表面色（设计稿 --s-surface: #FFFFFF）
+    public var surfaceColor: UIColor
+    /// 辅助文字色（设计稿 --s-muted: #7E8C88）
+    public var mutedColor: UIColor
+    /// 分割线与描边色（设计稿 --s-line: #E4E9E7）
+    public var lineColor: UIColor
+    /// 柔底强调色（设计稿 --s-soft: #EDF3F1）
+    public var softColor: UIColor
+    /// 未读角标/危险色（设计稿 --s-badge: #E5484D）
+    public var badgeColor: UIColor
     /// 气泡圆角
     public var bubbleCornerRadius: CGFloat
 
     public init(
-        primaryColor: UIColor = .systemBlue,
-        outgoingBubbleColor: UIColor = .systemBlue,
-        incomingBubbleColor: UIColor = .secondarySystemBackground,
+        primaryColor: UIColor = UIColor(red: 14 / 255.0, green: 138 / 255.0, blue: 120 / 255.0, alpha: 1),
+        outgoingBubbleColor: UIColor = UIColor(red: 14 / 255.0, green: 138 / 255.0, blue: 120 / 255.0, alpha: 1),
+        incomingBubbleColor: UIColor = .white,
         outgoingTextColor: UIColor = .white,
-        incomingTextColor: UIColor = .label,
-        backgroundColor: UIColor = .systemBackground,
-        bubbleCornerRadius: CGFloat = 14
+        incomingTextColor: UIColor = UIColor(red: 22 / 255.0, green: 32 / 255.0, blue: 30 / 255.0, alpha: 1),
+        backgroundColor: UIColor = UIColor(red: 242 / 255.0, green: 245 / 255.0, blue: 244 / 255.0, alpha: 1),
+        surfaceColor: UIColor = .white,
+        mutedColor: UIColor = UIColor(red: 126 / 255.0, green: 140 / 255.0, blue: 136 / 255.0, alpha: 1),
+        lineColor: UIColor = UIColor(red: 228 / 255.0, green: 233 / 255.0, blue: 231 / 255.0, alpha: 1),
+        softColor: UIColor = UIColor(red: 237 / 255.0, green: 243 / 255.0, blue: 241 / 255.0, alpha: 1),
+        badgeColor: UIColor = UIColor(red: 229 / 255.0, green: 72 / 255.0, blue: 77 / 255.0, alpha: 1),
+        bubbleCornerRadius: CGFloat = 16
     ) {
         self.primaryColor = primaryColor
         self.outgoingBubbleColor = outgoingBubbleColor
@@ -275,9 +290,14 @@ public struct EMKitTheme: @unchecked Sendable {
         self.outgoingTextColor = outgoingTextColor
         self.incomingTextColor = incomingTextColor
         self.backgroundColor = backgroundColor
+        self.surfaceColor = surfaceColor
+        self.mutedColor = mutedColor
+        self.lineColor = lineColor
+        self.softColor = softColor
+        self.badgeColor = badgeColor
         self.bubbleCornerRadius = bubbleCornerRadius
     }
 
-    /// 默认浅色/深色自适应主题
+    /// 默认翡翠绿设计稿主题
     public static let `default` = EMKitTheme()
 }

@@ -1,6 +1,9 @@
+import AVFoundation
+import PhotosUI
 import UIKit
+import UniformTypeIdentifiers
 
-// MARK: - 加号分页网格视图（默认每行 4 个、每页 2 行）
+// MARK: - 加号分页网格视图（对齐设计稿 15：白底圆角图标方块 + 下方居中文字）
 
 /// 聊天页底部加号面板：分页网格展示全部一期及后续期入口
 @MainActor
@@ -9,6 +12,7 @@ public final class ComposerPlusGridView: UIView {
     private let scrollView = UIScrollView()
     private let pageControl = UIPageControl()
     private var actions: [KitAction] = []
+    private var theme: EMKitTheme = .default
 
     /// 每行图标个数（默认 4）
     public let columnsPerRow: Int = 4
@@ -17,28 +21,39 @@ public final class ComposerPlusGridView: UIView {
 
     public override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = .secondarySystemBackground
+        backgroundColor = theme.backgroundColor
+
+        let topBorder = UIView()
+        topBorder.backgroundColor = theme.lineColor
+        topBorder.translatesAutoresizingMaskIntoConstraints = false
+
         scrollView.isPagingEnabled = true
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.delegate = self
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
-        pageControl.currentPageIndicatorTintColor = .label
-        pageControl.pageIndicatorTintColor = .tertiaryLabel
+        pageControl.currentPageIndicatorTintColor = theme.primaryColor
+        pageControl.pageIndicatorTintColor = theme.lineColor
         pageControl.translatesAutoresizingMaskIntoConstraints = false
 
+        addSubview(topBorder)
         addSubview(scrollView)
         addSubview(pageControl)
 
         NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            topBorder.topAnchor.constraint(equalTo: topAnchor),
+            topBorder.leadingAnchor.constraint(equalTo: leadingAnchor),
+            topBorder.trailingAnchor.constraint(equalTo: trailingAnchor),
+            topBorder.heightAnchor.constraint(equalToConstant: 0.5),
+
+            scrollView.topAnchor.constraint(equalTo: topAnchor, constant: 14),
             scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: pageControl.topAnchor, constant: -4),
 
             pageControl.centerXAnchor.constraint(equalTo: centerXAnchor),
-            pageControl.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
-            pageControl.heightAnchor.constraint(equalToConstant: 20),
+            pageControl.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
+            pageControl.heightAnchor.constraint(equalToConstant: 18),
         ])
     }
 
@@ -47,8 +62,11 @@ public final class ComposerPlusGridView: UIView {
     }
 
     /// 绑定动作列表并重新分页布局
-    public func configure(actions: [KitAction]) {
+    public func configure(actions: [KitAction], theme: EMKitTheme = .default) {
         self.actions = actions
+        self.theme = theme
+        backgroundColor = theme.backgroundColor
+        pageControl.currentPageIndicatorTintColor = theme.primaryColor
         setNeedsLayout()
     }
 
@@ -61,7 +79,7 @@ public final class ComposerPlusGridView: UIView {
         scrollView.subviews.forEach { $0.removeFromSuperview() }
         let pageSize = columnsPerRow * rowsPerPage
         let width = max(bounds.width, 320)
-        let height = max(scrollView.bounds.height, 150)
+        let height = max(scrollView.bounds.height, 160)
         let pageCount = max(1, (actions.count + pageSize - 1) / pageSize)
         pageControl.numberOfPages = pageCount
         pageControl.isHidden = pageCount <= 1
@@ -79,24 +97,46 @@ public final class ComposerPlusGridView: UIView {
 
             let x = CGFloat(page) * width + CGFloat(col) * itemWidth
             let y = CGFloat(row) * itemHeight
-            let button = UIButton(type: .system)
-            button.frame = CGRect(x: x + 6, y: y + 4, width: itemWidth - 12, height: itemHeight - 8)
-            button.backgroundColor = .systemBackground
-            button.layer.cornerRadius = 10
-            button.tag = index
-            button.titleLabel?.font = .systemFont(ofSize: 12, weight: .medium)
-            button.setTitle(action.label, for: .normal)
-            button.setTitleColor(.label, for: .normal)
-            if let iconName = action.icon, let img = UIImage(systemName: iconName) {
-                button.setImage(img, for: .normal)
-                button.tintColor = .systemBlue
+
+            let container = UIControl(frame: CGRect(x: x, y: y, width: itemWidth, height: itemHeight))
+            container.tag = index
+            container.addTarget(self, action: #selector(didTapItem(_:)), for: .touchUpInside)
+
+            let iconBoxSize: CGFloat = 50
+            let iconBox = UIView(frame: CGRect(
+                x: (itemWidth - iconBoxSize) / 2,
+                y: 4,
+                width: iconBoxSize,
+                height: iconBoxSize
+            ))
+            iconBox.backgroundColor = theme.surfaceColor
+            iconBox.layer.cornerRadius = 14
+            iconBox.layer.borderWidth = 0.5
+            iconBox.layer.borderColor = theme.lineColor.cgColor
+            iconBox.isUserInteractionEnabled = false
+
+            let iconView = UIImageView(frame: CGRect(x: 13, y: 13, width: 24, height: 24))
+            iconView.contentMode = .scaleAspectFit
+            iconView.tintColor = theme.incomingTextColor
+            if let iconName = action.icon {
+                iconView.image = UIImage(systemName: iconName)
             }
-            button.addTarget(self, action: #selector(didTapItem(_:)), for: .touchUpInside)
-            scrollView.addSubview(button)
+            iconBox.addSubview(iconView)
+
+            let titleLabel = UILabel(frame: CGRect(x: 4, y: iconBoxSize + 8, width: itemWidth - 8, height: 16))
+            titleLabel.text = action.label
+            titleLabel.font = .systemFont(ofSize: 11.5)
+            titleLabel.textColor = theme.mutedColor
+            titleLabel.textAlignment = .center
+            titleLabel.isUserInteractionEnabled = false
+
+            container.addSubview(iconBox)
+            container.addSubview(titleLabel)
+            scrollView.addSubview(container)
         }
     }
 
-    @objc private func didTapItem(_ sender: UIButton) {
+    @objc private func didTapItem(_ sender: UIControl) {
         guard sender.tag >= 0, sender.tag < actions.count else { return }
         actions[sender.tag].perform()
     }
@@ -109,19 +149,29 @@ extension ComposerPlusGridView: UIScrollViewDelegate {
     }
 }
 
-// MARK: - 消息单元格（UICollectionViewCell）
+// MARK: - 消息单元格（UICollectionViewCell，对齐设计稿 03 & 04）
 
-/// 消息列表单元格：支持 7 种一期消息类型与全局自定义消息气泡插槽
+/// 消息列表单元格：带左右头像、翡翠绿/白底微直角气泡、7 类一期消息渲染与长按回调
+@MainActor
 final class MessageCollectionViewCell: UICollectionViewCell {
     static let reuseId = "EMKit.MessageCell"
 
-    private let bubbleContainer = UIView()
+    private let avatarView = EMAvatarView()
     private let senderLabel = UILabel()
+    private let bubbleContainer = UIView()
     private let contentLabel = UILabel()
+    private let thumbImageView = UIImageView()
     private let statusLabel = UILabel()
-    private var leadingConstraint: NSLayoutConstraint!
-    private var trailingConstraint: NSLayoutConstraint!
+
+    private var outgoingConstraints: [NSLayoutConstraint] = []
+    private var incomingConstraints: [NSLayoutConstraint] = []
+    private var imageHeightConstraint: NSLayoutConstraint!
+    private var imageWidthConstraint: NSLayoutConstraint!
     private var customBubbleView: UIView?
+    private var currentMsgId: String?
+
+    var onLongPressBubble: (() -> Void)?
+    var onTapBubble: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -133,68 +183,139 @@ final class MessageCollectionViewCell: UICollectionViewCell {
     }
 
     private func setupViews() {
+        avatarView.translatesAutoresizingMaskIntoConstraints = false
+
         senderLabel.font = .systemFont(ofSize: 11)
-        senderLabel.textColor = .secondaryLabel
         senderLabel.translatesAutoresizingMaskIntoConstraints = false
 
         bubbleContainer.layer.masksToBounds = true
         bubbleContainer.translatesAutoresizingMaskIntoConstraints = false
 
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+        longPress.minimumPressDuration = 0.45
+        bubbleContainer.addGestureRecognizer(longPress)
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTapBubble))
+        bubbleContainer.addGestureRecognizer(tap)
+
         contentLabel.font = .systemFont(ofSize: 15)
         contentLabel.numberOfLines = 0
         contentLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        statusLabel.font = .systemFont(ofSize: 10)
-        statusLabel.textColor = .tertiaryLabel
+        thumbImageView.contentMode = .scaleAspectFill
+        thumbImageView.clipsToBounds = true
+        thumbImageView.layer.cornerRadius = 10
+        thumbImageView.isHidden = true
+        thumbImageView.translatesAutoresizingMaskIntoConstraints = false
+
+        statusLabel.font = .systemFont(ofSize: 10.5)
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        contentView.addSubview(avatarView)
         contentView.addSubview(senderLabel)
         contentView.addSubview(bubbleContainer)
         contentView.addSubview(statusLabel)
         bubbleContainer.addSubview(contentLabel)
+        bubbleContainer.addSubview(thumbImageView)
 
-        leadingConstraint = bubbleContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14)
-        trailingConstraint = bubbleContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14)
+        imageWidthConstraint = thumbImageView.widthAnchor.constraint(equalToConstant: 180)
+        imageHeightConstraint = thumbImageView.heightAnchor.constraint(equalToConstant: 140)
 
+        // 通用约束
         NSLayoutConstraint.activate([
+            contentView.widthAnchor.constraint(equalToConstant: UIScreen.main.bounds.width),
+
+            avatarView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
+            avatarView.widthAnchor.constraint(equalToConstant: 36),
+            avatarView.heightAnchor.constraint(equalToConstant: 36),
+
             senderLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 4),
-            senderLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
-            senderLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
 
-            bubbleContainer.topAnchor.constraint(equalTo: senderLabel.bottomAnchor, constant: 4),
-            bubbleContainer.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: 0.75),
+            bubbleContainer.topAnchor.constraint(equalTo: senderLabel.bottomAnchor, constant: 3),
+            bubbleContainer.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: 0.68),
 
-            contentLabel.topAnchor.constraint(equalTo: bubbleContainer.topAnchor, constant: 10),
-            contentLabel.bottomAnchor.constraint(equalTo: bubbleContainer.bottomAnchor, constant: -10),
+            contentLabel.topAnchor.constraint(equalTo: bubbleContainer.topAnchor, constant: 9),
+            contentLabel.bottomAnchor.constraint(equalTo: bubbleContainer.bottomAnchor, constant: -9),
             contentLabel.leadingAnchor.constraint(equalTo: bubbleContainer.leadingAnchor, constant: 12),
             contentLabel.trailingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor, constant: -12),
 
-            statusLabel.topAnchor.constraint(equalTo: bubbleContainer.bottomAnchor, constant: 2),
-            statusLabel.trailingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor),
-            statusLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4),
+            thumbImageView.topAnchor.constraint(equalTo: bubbleContainer.topAnchor, constant: 4),
+            thumbImageView.bottomAnchor.constraint(equalTo: bubbleContainer.bottomAnchor, constant: -4),
+            thumbImageView.leadingAnchor.constraint(equalTo: bubbleContainer.leadingAnchor, constant: 4),
+            thumbImageView.trailingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor, constant: -4),
+
+            statusLabel.topAnchor.constraint(equalTo: bubbleContainer.bottomAnchor, constant: 3),
+            statusLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
         ])
+
+        // 己方消息约束（右对齐）
+        outgoingConstraints = [
+            avatarView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
+            senderLabel.trailingAnchor.constraint(equalTo: avatarView.leadingAnchor, constant: -10),
+            bubbleContainer.trailingAnchor.constraint(equalTo: avatarView.leadingAnchor, constant: -10),
+            statusLabel.trailingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor),
+        ]
+
+        // 对方消息约束（左对齐）
+        incomingConstraints = [
+            avatarView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
+            senderLabel.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 10),
+            bubbleContainer.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 10),
+            statusLabel.leadingAnchor.constraint(equalTo: bubbleContainer.leadingAnchor),
+        ]
     }
 
-    @MainActor
-    func configure(with message: Message, kit: Kit) {
+    @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+        if gesture.state == .began {
+            onLongPressBubble?()
+        }
+    }
+
+    @objc private func handleTapBubble() {
+        onTapBubble?()
+    }
+
+    func configure(with message: Message, isGroup: Bool, kit: Kit) {
+        currentMsgId = message.messageId
         let isOutgoing = message.direction == .send
         let theme = kit.theme
 
-        senderLabel.text = isOutgoing ? "我" : message.from
-        senderLabel.textAlignment = isOutgoing ? .right : .left
+        NSLayoutConstraint.deactivate(outgoingConstraints)
+        NSLayoutConstraint.deactivate(incomingConstraints)
+        NSLayoutConstraint.activate(isOutgoing ? outgoingConstraints : incomingConstraints)
 
-        leadingConstraint.isActive = !isOutgoing
-        trailingConstraint.isActive = isOutgoing
+        let displaySender = isOutgoing ? (SdkBridge.shared.currentUserId ?? "我") : message.from
+        avatarView.configure(name: displaySender, seed: displaySender, cornerRadius: 10, fontSize: 14)
 
+        senderLabel.textColor = theme.mutedColor
+        if isGroup && !isOutgoing {
+            senderLabel.text = message.from
+            senderLabel.isHidden = false
+        } else {
+            senderLabel.text = ""
+            senderLabel.isHidden = true
+        }
+
+        // 设计稿气泡圆角与边框：己方翡翠绿，对方纯白带 1px 细边框
         bubbleContainer.layer.cornerRadius = theme.bubbleCornerRadius
+        bubbleContainer.layer.maskedCorners = isOutgoing
+            ? [.layerMinXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+            : [.layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         bubbleContainer.backgroundColor = isOutgoing ? theme.outgoingBubbleColor : theme.incomingBubbleColor
+        bubbleContainer.layer.borderWidth = isOutgoing ? 0 : 0.8
+        bubbleContainer.layer.borderColor = theme.lineColor.cgColor
 
-        // 先移除旧自定义气泡
+        // 清理旧自定义气泡
         customBubbleView?.removeFromSuperview()
         customBubbleView = nil
+        thumbImageView.isHidden = true
+        thumbImageView.image = nil
+        imageWidthConstraint.isActive = false
+        imageHeightConstraint.isActive = false
 
-        // 优先尝试全局消息渲染器插槽
         if let customView = kit.renderCustomMessageBubble(message) {
+            bubbleContainer.backgroundColor = .clear
+            bubbleContainer.layer.borderWidth = 0
             contentLabel.isHidden = true
             customView.translatesAutoresizingMaskIntoConstraints = false
             bubbleContainer.addSubview(customView)
@@ -205,17 +326,45 @@ final class MessageCollectionViewCell: UICollectionViewCell {
                 customView.trailingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor),
             ])
             customBubbleView = customView
+        } else if message.type == .image, let att = message.attachment {
+            contentLabel.isHidden = true
+            thumbImageView.isHidden = false
+            imageWidthConstraint.isActive = true
+            imageHeightConstraint.isActive = true
+            thumbImageView.backgroundColor = theme.softColor
+            let msgId = message.messageId
+            Task { [weak self] in
+                let img = await EMImageCache.shared.load(urlString: att.thumbnailUrl ?? att.remoteUrl, localPath: att.localPath)
+                guard let self, self.currentMsgId == msgId else { return }
+                if let img {
+                    self.thumbImageView.image = img
+                } else {
+                    self.thumbImageView.isHidden = true
+                    self.imageWidthConstraint.isActive = false
+                    self.imageHeightConstraint.isActive = false
+                    self.contentLabel.isHidden = false
+                    self.contentLabel.textColor = isOutgoing ? theme.outgoingTextColor : theme.incomingTextColor
+                    self.contentLabel.text = "🖼️ 图片：\(att.fileName ?? "image")"
+                }
+            }
         } else {
             contentLabel.isHidden = false
             contentLabel.textColor = isOutgoing ? theme.outgoingTextColor : theme.incomingTextColor
             contentLabel.text = renderText(for: message)
         }
 
-        switch message.status {
-        case .sending: statusLabel.text = "发送中..."
-        case .sent: statusLabel.text = "已发送"
-        case .failed: statusLabel.text = "发送失败"
-        case .received: statusLabel.text = ""
+        statusLabel.textColor = theme.mutedColor
+        if isOutgoing {
+            switch message.status {
+            case .sending: statusLabel.text = "发送中..."
+            case .sent: statusLabel.text = Self.formatTime(message.timestamp)
+            case .failed:
+                statusLabel.text = "发送失败"
+                statusLabel.textColor = theme.badgeColor
+            case .received: statusLabel.text = ""
+            }
+        } else {
+            statusLabel.text = Self.formatTime(message.timestamp)
         }
     }
 
@@ -224,43 +373,57 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         case .text:
             return message.text ?? ""
         case .image:
-            return "🖼️ 图片: \(message.attachment?.fileName ?? "image")"
+            return "🖼️ 图片：\(message.attachment?.fileName ?? "image")"
         case .voice:
             let sec = max(1, (message.attachment?.durationMs ?? 1000) / 1000)
-            return "🎙️ 语音 \(sec)″"
+            return "🎙️ 语音  \(sec)″"
         case .video:
-            return "🎬 视频: \(message.attachment?.fileName ?? "video")"
+            return "🎬 视频：\(message.attachment?.fileName ?? "video.mp4")"
         case .file:
-            return "📄 文件: \(message.attachment?.fileName ?? "file")"
+            let name = message.attachment?.fileName ?? "未知文件"
+            let sizeKB = max(1, (message.attachment?.sizeBytes ?? 1024) / 1024)
+            return "📄 文件：\(name)\n大小：\(sizeKB) KB"
         case .location:
             let title = message.location?.name ?? "位置"
             let addr = message.location?.address ?? ""
-            return "📍 \(title)\n\(addr)"
+            return "📍 \(title)\(addr.isEmpty ? "" : "\n\(addr)")"
         case .userCard:
-            return "🪪 名片: \(message.card?.nickname ?? message.card?.userId ?? "")"
+            let name = message.card?.nickname ?? message.card?.userId ?? ""
+            return "🪪 个人名片\n\(name)"
         }
+    }
+
+    private static func formatTime(_ ms: Int) -> String {
+        guard ms > 0 else { return "" }
+        let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f.string(from: date)
     }
 }
 
 // MARK: - 基于 UICollectionView 的聊天页
 
-/// 一期聊天页（对应 PageIds.chat），核心消息列表基于 `UICollectionView`
+/// 一期聊天页（对应 PageIds.chat），支持完整键盘跟随、长按消息菜单、语音录制与真实相册/视频/文件选择发送
 @MainActor
 public final class ChatViewController: UIViewController {
 
     public let conversationId: String
     public let conversationType: ConversationType
+    private let displayName: String?
     private let kit: Kit
 
     private var messages: [Message] = []
     private lazy var collectionView: UICollectionView = {
         let layout = UICollectionViewFlowLayout()
         layout.scrollDirection = .vertical
-        layout.minimumLineSpacing = 6
-        layout.estimatedItemSize = CGSize(width: UIScreen.main.bounds.width, height: 72)
+        layout.minimumLineSpacing = 4
+        layout.estimatedItemSize = CGSize(width: UIScreen.main.bounds.width, height: 68)
         let cv = UICollectionView(frame: .zero, collectionViewLayout: layout)
         cv.backgroundColor = kit.theme.backgroundColor
         cv.alwaysBounceVertical = true
+        cv.keyboardDismissMode = .interactive
+        cv.contentInset = UIEdgeInsets(top: 10, left: 0, bottom: 10, right: 0)
         cv.register(MessageCollectionViewCell.self, forCellWithReuseIdentifier: MessageCollectionViewCell.reuseId)
         cv.dataSource = self
         cv.delegate = self
@@ -269,19 +432,37 @@ public final class ChatViewController: UIViewController {
     }()
 
     private let inputBar = UIView()
+    private let voiceToggleBtn = UIButton(type: .system)
     private let textField = UITextField()
+    private let holdToTalkBtn = UIButton(type: .system)
+    private let emojiBtn = UIButton(type: .system)
     private let plusButton = UIButton(type: .system)
     private let sendButton = UIButton(type: .system)
     private let plusGridView = ComposerPlusGridView()
-    private var plusGridHeightConstraint: NSLayoutConstraint!
-    private var isPlusPanelVisible = false
 
-    public init(conversationId: String, conversationType: ConversationType, kit: Kit = .shared) {
+    private var plusGridHeightConstraint: NSLayoutConstraint!
+    private var bottomAnchorConstraint: NSLayoutConstraint!
+    private var isPlusPanelVisible = false
+    private var isVoiceMode = false
+
+    private var audioRecorder: AVAudioRecorder?
+    private var audioPlayer: AVAudioPlayer?
+    private var recordingStartTime: Date?
+    private var recordingURL: URL?
+
+    public init(
+        conversationId: String,
+        conversationType: ConversationType,
+        displayName: String? = nil,
+        kit: Kit = .shared
+    ) {
         self.conversationId = conversationId
         self.conversationType = conversationType
+        self.displayName = displayName
         self.kit = kit
         super.init(nibName: nil, bundle: nil)
-        self.title = conversationId
+        self.title = displayName ?? conversationId
+        self.hidesBottomBarWhenPushed = true
     }
 
     required init?(coder: NSCoder) {
@@ -292,31 +473,40 @@ public final class ChatViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = kit.theme.backgroundColor
 
-        // 群聊右上角进入群详情
         if conversationType == .group {
             navigationItem.rightBarButtonItem = UIBarButtonItem(
-                title: "群详情",
+                image: UIImage(systemName: "ellipsis"),
                 style: .plain,
                 target: self,
                 action: #selector(didTapGroupDetail)
+            )
+        } else {
+            navigationItem.rightBarButtonItem = UIBarButtonItem(
+                image: UIImage(systemName: "person.circle"),
+                style: .plain,
+                target: self,
+                action: #selector(didTapPeerProfile)
             )
         }
 
         setupLayout()
         configurePlusGrid()
+        registerKeyboardObservers()
+
+        // 点击消息区空白处收起键盘和加号面板
+        let bgTap = UITapGestureRecognizer(target: self, action: #selector(dismissInput))
+        bgTap.cancelsTouchesInView = false
+        collectionView.addGestureRecognizer(bgTap)
 
         // 订阅消息窗口
         SdkBridge.shared.subscribeMessages(conversationId: conversationId) { [weak self] list in
             guard let self else { return }
             self.messages = list
             self.collectionView.reloadData()
-            if !list.isEmpty {
-                let last = IndexPath(item: list.count - 1, section: 0)
-                self.collectionView.scrollToItem(at: last, at: .bottom, animated: false)
-            }
+            self.scrollToBottom(animated: false)
         }
 
-        // 加载初始消息并标记已读
+        // 加载历史消息并标记已读
         Task { [weak self] in
             guard let self else { return }
             let ctx = self.kit.makeInternalCtx(flowName: PageIds.chat)
@@ -334,29 +524,80 @@ public final class ChatViewController: UIViewController {
     }
 
     deinit {
+        NotificationCenter.default.removeObserver(self)
         let convId = conversationId
         Task { @MainActor in
             SdkBridge.shared.removeMessageWindowListeners(conversationId: convId)
         }
     }
 
+    // MARK: - 布局
+
     private func setupLayout() {
-        inputBar.backgroundColor = .secondarySystemBackground
+        let theme = kit.theme
+
+        inputBar.backgroundColor = theme.surfaceColor
         inputBar.translatesAutoresizingMaskIntoConstraints = false
 
-        plusButton.setTitle("+", for: .normal)
-        plusButton.titleLabel?.font = .systemFont(ofSize: 22, weight: .medium)
+        let topLine = UIView()
+        topLine.backgroundColor = theme.lineColor
+        topLine.translatesAutoresizingMaskIntoConstraints = false
+        inputBar.addSubview(topLine)
+
+        voiceToggleBtn.setImage(UIImage(systemName: "waveform.circle"), for: .normal)
+        voiceToggleBtn.tintColor = theme.incomingTextColor
+        voiceToggleBtn.addTarget(self, action: #selector(toggleVoiceMode), for: .touchUpInside)
+        voiceToggleBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        textField.placeholder = "发消息..."
+        textField.font = .systemFont(ofSize: 15)
+        textField.textColor = theme.incomingTextColor
+        textField.backgroundColor = theme.backgroundColor
+        textField.layer.cornerRadius = 18
+        textField.layer.borderWidth = 0.5
+        textField.layer.borderColor = theme.lineColor.cgColor
+        textField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 14, height: 1))
+        textField.leftViewMode = .always
+        textField.rightView = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 1))
+        textField.rightViewMode = .always
+        textField.returnKeyType = .send
+        textField.delegate = self
+        textField.addTarget(self, action: #selector(textDidChange), for: .editingChanged)
+        textField.translatesAutoresizingMaskIntoConstraints = false
+        textField.accessibilityIdentifier = "chat_input_field"
+
+        holdToTalkBtn.setTitle("按住 说话", for: .normal)
+        holdToTalkBtn.setTitleColor(theme.incomingTextColor, for: .normal)
+        holdToTalkBtn.titleLabel?.font = .systemFont(ofSize: 14.5, weight: .medium)
+        holdToTalkBtn.backgroundColor = theme.backgroundColor
+        holdToTalkBtn.layer.cornerRadius = 18
+        holdToTalkBtn.layer.borderWidth = 0.5
+        holdToTalkBtn.layer.borderColor = theme.lineColor.cgColor
+        holdToTalkBtn.isHidden = true
+        holdToTalkBtn.addTarget(self, action: #selector(startRecording), for: .touchDown)
+        holdToTalkBtn.addTarget(self, action: #selector(finishRecording), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        holdToTalkBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        emojiBtn.setImage(UIImage(systemName: "face.smiling"), for: .normal)
+        emojiBtn.tintColor = theme.incomingTextColor
+        emojiBtn.addTarget(self, action: #selector(didTapEmoji), for: .touchUpInside)
+        emojiBtn.translatesAutoresizingMaskIntoConstraints = false
+
+        plusButton.setImage(UIImage(systemName: "plus.circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)), for: .normal)
+        plusButton.tintColor = theme.incomingTextColor
         plusButton.addTarget(self, action: #selector(togglePlusPanel), for: .touchUpInside)
         plusButton.translatesAutoresizingMaskIntoConstraints = false
-
-        textField.placeholder = "输入消息..."
-        textField.borderStyle = .roundedRect
-        textField.translatesAutoresizingMaskIntoConstraints = false
+        plusButton.accessibilityIdentifier = "chat_plus_button"
 
         sendButton.setTitle("发送", for: .normal)
-        sendButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+        sendButton.setTitleColor(.white, for: .normal)
+        sendButton.backgroundColor = theme.primaryColor
+        sendButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+        sendButton.layer.cornerRadius = 16
+        sendButton.isHidden = true
         sendButton.addTarget(self, action: #selector(didTapSend), for: .touchUpInside)
         sendButton.translatesAutoresizingMaskIntoConstraints = false
+        sendButton.accessibilityIdentifier = "chat_send_button"
 
         plusGridView.translatesAutoresizingMaskIntoConstraints = false
         plusGridView.isHidden = true
@@ -364,11 +605,15 @@ public final class ChatViewController: UIViewController {
         view.addSubview(collectionView)
         view.addSubview(inputBar)
         view.addSubview(plusGridView)
-        inputBar.addSubview(plusButton)
+        inputBar.addSubview(voiceToggleBtn)
         inputBar.addSubview(textField)
+        inputBar.addSubview(holdToTalkBtn)
+        inputBar.addSubview(emojiBtn)
+        inputBar.addSubview(plusButton)
         inputBar.addSubview(sendButton)
 
         plusGridHeightConstraint = plusGridView.heightAnchor.constraint(equalToConstant: 0)
+        bottomAnchorConstraint = plusGridView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
 
         NSLayoutConstraint.activate([
             collectionView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
@@ -376,45 +621,207 @@ public final class ChatViewController: UIViewController {
             collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             collectionView.bottomAnchor.constraint(equalTo: inputBar.topAnchor),
 
+            topLine.topAnchor.constraint(equalTo: inputBar.topAnchor),
+            topLine.leadingAnchor.constraint(equalTo: inputBar.leadingAnchor),
+            topLine.trailingAnchor.constraint(equalTo: inputBar.trailingAnchor),
+            topLine.heightAnchor.constraint(equalToConstant: 0.5),
+
             inputBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             inputBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             inputBar.bottomAnchor.constraint(equalTo: plusGridView.topAnchor),
-            inputBar.heightAnchor.constraint(equalToConstant: 54),
+            inputBar.heightAnchor.constraint(equalToConstant: 56),
 
-            plusButton.leadingAnchor.constraint(equalTo: inputBar.leadingAnchor, constant: 10),
-            plusButton.centerYAnchor.constraint(equalTo: inputBar.centerYAnchor),
-            plusButton.widthAnchor.constraint(equalToConstant: 36),
+            voiceToggleBtn.leadingAnchor.constraint(equalTo: inputBar.leadingAnchor, constant: 10),
+            voiceToggleBtn.centerYAnchor.constraint(equalTo: inputBar.centerYAnchor),
+            voiceToggleBtn.widthAnchor.constraint(equalToConstant: 32),
+            voiceToggleBtn.heightAnchor.constraint(equalToConstant: 32),
 
-            textField.leadingAnchor.constraint(equalTo: plusButton.trailingAnchor, constant: 6),
+            textField.leadingAnchor.constraint(equalTo: voiceToggleBtn.trailingAnchor, constant: 6),
+            textField.trailingAnchor.constraint(equalTo: emojiBtn.leadingAnchor, constant: -6),
             textField.centerYAnchor.constraint(equalTo: inputBar.centerYAnchor),
-            textField.heightAnchor.constraint(equalToConstant: 36),
+            textField.heightAnchor.constraint(equalToConstant: 38),
 
-            sendButton.leadingAnchor.constraint(equalTo: textField.trailingAnchor, constant: 8),
-            sendButton.trailingAnchor.constraint(equalTo: inputBar.trailingAnchor, constant: -12),
+            holdToTalkBtn.leadingAnchor.constraint(equalTo: textField.leadingAnchor),
+            holdToTalkBtn.trailingAnchor.constraint(equalTo: textField.trailingAnchor),
+            holdToTalkBtn.centerYAnchor.constraint(equalTo: textField.centerYAnchor),
+            holdToTalkBtn.heightAnchor.constraint(equalToConstant: 38),
+
+            emojiBtn.trailingAnchor.constraint(equalTo: plusButton.leadingAnchor, constant: -4),
+            emojiBtn.centerYAnchor.constraint(equalTo: inputBar.centerYAnchor),
+            emojiBtn.widthAnchor.constraint(equalToConstant: 32),
+            emojiBtn.heightAnchor.constraint(equalToConstant: 32),
+
+            plusButton.trailingAnchor.constraint(equalTo: inputBar.trailingAnchor, constant: -10),
+            plusButton.centerYAnchor.constraint(equalTo: inputBar.centerYAnchor),
+            plusButton.widthAnchor.constraint(equalToConstant: 34),
+            plusButton.heightAnchor.constraint(equalToConstant: 34),
+
+            sendButton.trailingAnchor.constraint(equalTo: inputBar.trailingAnchor, constant: -10),
             sendButton.centerYAnchor.constraint(equalTo: inputBar.centerYAnchor),
-            sendButton.widthAnchor.constraint(equalToConstant: 48),
+            sendButton.widthAnchor.constraint(equalToConstant: 56),
+            sendButton.heightAnchor.constraint(equalToConstant: 34),
 
             plusGridView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             plusGridView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            plusGridView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            bottomAnchorConstraint,
             plusGridHeightConstraint,
         ])
     }
 
+    // MARK: - 键盘高度跟随
+
+    private func registerKeyboardObservers() {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleKeyboardWillShow(_:)),
+            name: UIResponder.keyboardWillShowNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleKeyboardWillHide(_:)),
+            name: UIResponder.keyboardWillHideNotification,
+            object: nil
+        )
+    }
+
+    @objc private func handleKeyboardWillShow(_ note: Notification) {
+        guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+        let keyboardHeight = max(0, frame.height - view.safeAreaInsets.bottom)
+
+        if isPlusPanelVisible {
+            isPlusPanelVisible = false
+            plusGridView.isHidden = true
+            plusGridHeightConstraint.constant = 0
+        }
+        bottomAnchorConstraint.constant = -keyboardHeight
+        UIView.animate(withDuration: duration) {
+            self.view.layoutIfNeeded()
+        } completion: { _ in
+            self.scrollToBottom(animated: true)
+        }
+    }
+
+    @objc private func handleKeyboardWillHide(_ note: Notification) {
+        let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+        bottomAnchorConstraint.constant = 0
+        UIView.animate(withDuration: duration) {
+            self.view.layoutIfNeeded()
+        }
+    }
+
+    @objc private func dismissInput() {
+        view.endEditing(true)
+        if isPlusPanelVisible {
+            isPlusPanelVisible = false
+            plusGridView.isHidden = true
+            plusGridHeightConstraint.constant = 0
+            UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() }
+        }
+    }
+
+    private func scrollToBottom(animated: Bool) {
+        guard !messages.isEmpty else { return }
+        let last = IndexPath(item: messages.count - 1, section: 0)
+        collectionView.scrollToItem(at: last, at: .bottom, animated: animated)
+    }
+
+    // MARK: - 输入栏动作
+
+    @objc private func textDidChange() {
+        let hasText = !(textField.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        sendButton.isHidden = !hasText
+        plusButton.isHidden = hasText
+    }
+
+    @objc private func toggleVoiceMode() {
+        isVoiceMode.toggle()
+        if isVoiceMode {
+            dismissInput()
+            voiceToggleBtn.setImage(UIImage(systemName: "keyboard"), for: .normal)
+            textField.isHidden = true
+            holdToTalkBtn.isHidden = false
+            sendButton.isHidden = true
+            plusButton.isHidden = false
+        } else {
+            voiceToggleBtn.setImage(UIImage(systemName: "waveform.circle"), for: .normal)
+            textField.isHidden = false
+            holdToTalkBtn.isHidden = true
+            textDidChange()
+            textField.becomeFirstResponder()
+        }
+    }
+
+    @objc private func didTapEmoji() {
+        let sheet = UIAlertController(title: "常用表情", message: nil, preferredStyle: .actionSheet)
+        let emojis = ["😀 开心", "👍 赞", "🎉 庆祝", "❤️ 感谢", "🤝 合作愉快"]
+        for item in emojis {
+            sheet.addAction(UIAlertAction(title: item, style: .default) { [weak self] _ in
+                guard let self, let first = item.split(separator: " ").first else { return }
+                self.textField.text = (self.textField.text ?? "") + String(first)
+                self.textDidChange()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        present(sheet, animated: true)
+    }
+
+    @objc private func startRecording() {
+        holdToTalkBtn.backgroundColor = kit.theme.softColor
+        holdToTalkBtn.setTitle("松开 发送语音", for: .normal)
+
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+        try? session.setActive(true)
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("emkit_voice_\(Int(Date().timeIntervalSince1970)).m4a")
+        let settings: [String: Any] = [
+            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+            AVSampleRateKey: 16000,
+            AVNumberOfChannelsKey: 1,
+            AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue,
+        ]
+        audioRecorder = try? AVAudioRecorder(url: url, settings: settings)
+        audioRecorder?.record()
+        recordingURL = url
+        recordingStartTime = Date()
+    }
+
+    @objc private func finishRecording() {
+        holdToTalkBtn.backgroundColor = kit.theme.backgroundColor
+        holdToTalkBtn.setTitle("按住 说话", for: .normal)
+
+        audioRecorder?.stop()
+        audioRecorder = nil
+        guard let url = recordingURL, let start = recordingStartTime else { return }
+        let durationMs = max(1000, Int(Date().timeIntervalSince(start) * 1000))
+        recordingURL = nil
+        recordingStartTime = nil
+
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            EMToast.show("录音时间太短或麦克风不可用", in: view)
+            return
+        }
+        let att = Attachment(localPath: url.path, fileName: url.lastPathComponent, mimeType: "audio/m4a", durationMs: durationMs)
+        sendAttachmentMessage(type: .voice, attachment: att)
+    }
+
+    // MARK: - 加号面板与真实系统媒体选择
+
     private func configurePlusGrid() {
-        // 默认完整展示全部一期 + 后续期入口；点击后续期入口发出 feature.unavailable
         let defaults: [KitAction] = [
             KitAction(id: ComposerPlusActions.image, label: "相册", icon: "photo", placement: .plusGrid) { [weak self] in
-                self?.triggerOp(Ops.mediaPickImage, input: MediaPickImageInput(maxCount: 1))
+                self?.presentPhotoPicker(videoOnly: false)
             },
             KitAction(id: ComposerPlusActions.camera, label: "拍摄", icon: "camera", placement: .plusGrid) { [weak self] in
-                self?.triggerOp(Ops.mediaCapture, input: MediaCaptureInput(mode: .photo))
+                self?.presentCameraOrFallback()
             },
             KitAction(id: ComposerPlusActions.video, label: "视频", icon: "video", placement: .plusGrid) { [weak self] in
-                self?.triggerOp(Ops.mediaPickVideo, input: ())
+                self?.presentPhotoPicker(videoOnly: true)
             },
             KitAction(id: ComposerPlusActions.file, label: "文件", icon: "doc", placement: .plusGrid) { [weak self] in
-                self?.triggerOp(Ops.filePick, input: ())
+                self?.presentDocumentPicker()
             },
             KitAction(id: ComposerPlusActions.location, label: "位置", icon: "location", placement: .plusGrid) { [weak self] in
                 self?.sendSampleLocation()
@@ -433,13 +840,51 @@ public final class ChatViewController: UIViewController {
             },
         ]
         let resolved = kit.resolveActions(for: ActionListIds.composerPlus, defaults: defaults)
-        plusGridView.configure(actions: resolved)
+        plusGridView.configure(actions: resolved, theme: kit.theme)
     }
 
-    private func triggerOp<I: Sendable, O: Sendable>(_ op: Op<I, O>, input: I) {
+    private func presentPhotoPicker(videoOnly: Bool) {
+        var config = PHPickerConfiguration()
+        config.selectionLimit = 1
+        config.filter = videoOnly ? .videos : .images
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    private func presentCameraOrFallback() {
+        if UIImagePickerController.isSourceTypeAvailable(.camera) {
+            let picker = UIImagePickerController()
+            picker.sourceType = .camera
+            picker.delegate = self
+            present(picker, animated: true)
+        } else {
+            EMToast.show("模拟器无摄像头，已自动打开相册", in: view)
+            presentPhotoPicker(videoOnly: false)
+        }
+    }
+
+    private func presentDocumentPicker() {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    private func sendAttachmentMessage(type: MessageType, attachment: Attachment) {
+        let from = SdkBridge.shared.currentUserId ?? ""
+        let msg = Message.makeAttachment(
+            conversationId: conversationId,
+            conversationType: conversationType,
+            from: from,
+            to: conversationId,
+            type: type,
+            attachment: attachment
+        )
         Task { [weak self] in
             guard let self else { return }
-            _ = try? await self.kit.run(op, input, ctx: self.kit.makeInternalCtx(flowName: PageIds.chat))
+            let ctx = self.kit.makeInternalCtx(flowName: PageIds.chat)
+            _ = try? await self.kit.run(Ops.messageSend, MessageSendInput(message: msg), ctx: ctx)
+            self.scrollToBottom(animated: true)
         }
     }
 
@@ -457,6 +902,7 @@ public final class ChatViewController: UIViewController {
                 location: picked.location
             )
             _ = try? await self.kit.run(Ops.messageSend, MessageSendInput(message: msg), ctx: ctx)
+            self.scrollToBottom(animated: true)
         }
     }
 
@@ -474,21 +920,34 @@ public final class ChatViewController: UIViewController {
             )
             let ctx = self.kit.makeInternalCtx(flowName: FlowNames.messageSendCardFlow)
             _ = try? await self.kit.run(Ops.messageSend, MessageSendInput(message: msg), ctx: ctx)
+            self.scrollToBottom(animated: true)
         }
     }
 
     @objc private func togglePlusPanel() {
         isPlusPanelVisible.toggle()
-        textField.resignFirstResponder()
-        plusGridView.isHidden = !isPlusPanelVisible
-        plusGridHeightConstraint.constant = isPlusPanelVisible ? 200 : 0
-        UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() }
+        if isPlusPanelVisible {
+            textField.resignFirstResponder()
+            plusGridView.isHidden = false
+            plusGridHeightConstraint.constant = 216
+        } else {
+            plusGridView.isHidden = true
+            plusGridHeightConstraint.constant = 0
+        }
+        UIView.animate(withDuration: 0.2) {
+            self.view.layoutIfNeeded()
+        } completion: { _ in
+            if self.isPlusPanelVisible {
+                self.scrollToBottom(animated: true)
+            }
+        }
     }
 
     @objc private func didTapSend() {
         let text = textField.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !text.isEmpty else { return }
         textField.text = nil
+        textDidChange()
         let from = SdkBridge.shared.currentUserId ?? ""
         let msg = Message.makeText(
             conversationId: conversationId,
@@ -501,6 +960,7 @@ public final class ChatViewController: UIViewController {
             guard let self else { return }
             let ctx = self.kit.makeInternalCtx(flowName: PageIds.chat)
             _ = try? await self.kit.run(Ops.messageSend, MessageSendInput(message: msg), ctx: ctx)
+            self.scrollToBottom(animated: true)
         }
     }
 
@@ -509,12 +969,62 @@ public final class ChatViewController: UIViewController {
         navigationController?.pushViewController(vc, animated: true)
     }
 
+    @objc private func didTapPeerProfile() {
+        let vc = UserProfilePageViewController(user: User(userId: conversationId, nickname: displayName), kit: kit)
+        navigationController?.pushViewController(vc, animated: true)
+    }
+
+    // MARK: - 单击预览 & 长按菜单
+
+    private func handleTapMessage(_ msg: Message) {
+        switch msg.type {
+        case .image:
+            guard let att = msg.attachment else { return }
+            let viewer = ImagePreviewViewController(urlString: att.remoteUrl ?? att.thumbnailUrl, localPath: att.localPath)
+            viewer.modalPresentationStyle = UIModalPresentationStyle.fullScreen
+            present(viewer, animated: true)
+        case .voice:
+            if let path = msg.attachment?.localPath, FileManager.default.fileExists(atPath: path) {
+                audioPlayer = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path))
+                audioPlayer?.play()
+                EMToast.show("正在播放语音...", in: view)
+            } else {
+                EMToast.show("语音消息（\(max(1, (msg.attachment?.durationMs ?? 1000) / 1000))″）", in: view)
+            }
+        case .location:
+            if let loc = msg.location {
+                Task { [weak self] in
+                    guard let self else { return }
+                    try? await self.kit.run(
+                        Ops.locationView,
+                        LocationViewInput(location: loc, messageId: msg.messageId),
+                        ctx: self.kit.makeInternalCtx(flowName: PageIds.chat)
+                    )
+                }
+            }
+        case .userCard:
+            if let card = msg.card {
+                let vc = UserProfilePageViewController(user: User(userId: card.userId, nickname: card.nickname, avatarUrl: card.avatarUrl), kit: kit)
+                navigationController?.pushViewController(vc, animated: true)
+            }
+        case .file:
+            EMToast.show("文件：\(msg.attachment?.fileName ?? "附件")", in: view)
+        case .video:
+            EMToast.show("视频：\(msg.attachment?.fileName ?? "视频")", in: view)
+        case .text:
+            break
+        }
+    }
+
     private func presentMessageActions(for message: Message) {
-        let sheet = UIAlertController(title: "消息操作", message: nil, preferredStyle: .actionSheet)
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
         if message.type == .text, let text = message.text {
             sheet.addAction(UIAlertAction(title: "复制", style: .default) { [weak self] _ in
                 UIPasteboard.general.string = text
-                self?.kit.emitEvent(EventNames.feedback, payload: FeedbackPayload(kind: "info", messageKey: "copied"))
+                if let self {
+                    EMToast.show("已复制到剪贴板", in: self.view)
+                    self.kit.emitEvent(EventNames.feedback, payload: FeedbackPayload(kind: "info", messageKey: "copied"))
+                }
             })
         }
         if message.direction == .send {
@@ -530,6 +1040,9 @@ public final class ChatViewController: UIViewController {
                 }
             })
         }
+        sheet.addAction(UIAlertAction(title: "翻译", style: .default) { [weak self] _ in
+            self?.kit.emitFeatureUnavailable(FeatureIds.messageTranslate)
+        })
         sheet.addAction(UIAlertAction(title: "删除", style: .destructive) { [weak self] _ in
             guard let self else { return }
             Task {
@@ -541,12 +1054,17 @@ public final class ChatViewController: UIViewController {
                 )
             }
         })
-        // 后续期入口保留并触发 feature.unavailable
-        sheet.addAction(UIAlertAction(title: "翻译", style: .default) { [weak self] _ in
-            self?.kit.emitFeatureUnavailable(FeatureIds.messageTranslate)
-        })
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
         present(sheet, animated: true)
+    }
+}
+
+// MARK: - UITextFieldDelegate
+
+extension ChatViewController: UITextFieldDelegate {
+    public func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        didTapSend()
+        return false
     }
 }
 
@@ -559,23 +1077,121 @@ extension ChatViewController: UICollectionViewDataSource, UICollectionViewDelega
 
     public func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: MessageCollectionViewCell.reuseId, for: indexPath) as! MessageCollectionViewCell
-        cell.configure(with: messages[indexPath.item], kit: kit)
+        let msg = messages[indexPath.item]
+        cell.configure(with: msg, isGroup: conversationType == .group, kit: kit)
+        cell.onTapBubble = { [weak self] in
+            self?.handleTapMessage(msg)
+        }
+        cell.onLongPressBubble = { [weak self] in
+            self?.presentMessageActions(for: msg)
+        }
         return cell
     }
+}
 
-    public func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        let msg = messages[indexPath.item]
-        if msg.type == .location, let loc = msg.location {
-            Task { [weak self] in
-                guard let self else { return }
-                try? await self.kit.run(
-                    Ops.locationView,
-                    LocationViewInput(location: loc, messageId: msg.messageId),
-                    ctx: self.kit.makeInternalCtx(flowName: PageIds.chat)
-                )
+// MARK: - PHPickerViewControllerDelegate / UIImagePickerControllerDelegate / UIDocumentPickerDelegate
+
+extension ChatViewController: PHPickerViewControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate, UIDocumentPickerDelegate {
+    public func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard let provider = results.first?.itemProvider else { return }
+
+        if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
+            provider.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { [weak self] url, _ in
+                guard let url else { return }
+                let dest = FileManager.default.temporaryDirectory.appendingPathComponent("emkit_\(UUID().uuidString)_\(url.lastPathComponent)")
+                try? FileManager.default.copyItem(at: url, to: dest)
+                let size = (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? Int) ?? 0
+                Task { @MainActor in
+                    let att = Attachment(localPath: dest.path, fileName: url.lastPathComponent, mimeType: "video/mp4", sizeBytes: size, durationMs: 3000)
+                    self?.sendAttachmentMessage(type: .video, attachment: att)
+                }
             }
-        } else {
-            presentMessageActions(for: msg)
+        } else if provider.canLoadObject(ofClass: UIImage.self) {
+            provider.loadObject(ofClass: UIImage.self) { [weak self] obj, _ in
+                guard let img = obj as? UIImage, let data = img.jpegData(compressionQuality: 0.85) else { return }
+                let dest = FileManager.default.temporaryDirectory.appendingPathComponent("emkit_\(UUID().uuidString).jpg")
+                try? data.write(to: dest)
+                Task { @MainActor in
+                    let att = Attachment(localPath: dest.path, fileName: dest.lastPathComponent, mimeType: "image/jpeg", sizeBytes: data.count)
+                    self?.sendAttachmentMessage(type: .image, attachment: att)
+                }
+            }
         }
+    }
+
+    public func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+        picker.dismiss(animated: true)
+        guard let img = info[.originalImage] as? UIImage, let data = img.jpegData(compressionQuality: 0.85) else { return }
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("emkit_cam_\(UUID().uuidString).jpg")
+        try? data.write(to: dest)
+        let att = Attachment(localPath: dest.path, fileName: dest.lastPathComponent, mimeType: "image/jpeg", sizeBytes: data.count)
+        sendAttachmentMessage(type: .image, attachment: att)
+    }
+
+    public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first else { return }
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("emkit_\(UUID().uuidString)_\(url.lastPathComponent)")
+        try? FileManager.default.copyItem(at: url, to: dest)
+        let size = (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? Int) ?? 0
+        let att = Attachment(localPath: dest.path, fileName: url.lastPathComponent, mimeType: "application/octet-stream", sizeBytes: size)
+        sendAttachmentMessage(type: .file, attachment: att)
+    }
+}
+
+// MARK: - 图片全屏预览器
+
+/// 图片消息全屏查看器（点击任意处关闭）
+@MainActor
+private final class ImagePreviewViewController: UIViewController {
+    private let urlString: String?
+    private let localPath: String?
+    private let imageView = UIImageView()
+
+    init(urlString: String?, localPath: String?) {
+        self.urlString = urlString
+        self.localPath = localPath
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("不支持 Storyboard 初始化")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+
+        imageView.contentMode = .scaleAspectFit
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(imageView)
+
+        let closeBtn = UIButton(type: .system)
+        closeBtn.setImage(UIImage(systemName: "xmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 28)), for: .normal)
+        closeBtn.tintColor = .white
+        closeBtn.addTarget(self, action: #selector(closeSelf), for: .touchUpInside)
+        closeBtn.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(closeBtn)
+
+        NSLayoutConstraint.activate([
+            imageView.topAnchor.constraint(equalTo: view.topAnchor),
+            imageView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            imageView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+
+            closeBtn.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
+            closeBtn.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+        ])
+
+        view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(closeSelf)))
+
+        Task { [weak self] in
+            guard let self else { return }
+            self.imageView.image = await EMImageCache.shared.load(urlString: self.urlString, localPath: self.localPath)
+        }
+    }
+
+    @objc private func closeSelf() {
+        dismiss(animated: true)
     }
 }

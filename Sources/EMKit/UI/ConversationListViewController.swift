@@ -2,16 +2,19 @@ import UIKit
 
 // MARK: - 会话列表单元格
 
-/// 会话列表单元格：展示头像占位、会话名称、预览文案、时间、免打扰与未读角标
+/// 设计稿风格会话列表单元格：圆角彩色头像、名称、时间、预览、免打扰图标与红底未读角标
+@MainActor
 final class ConversationCell: UITableViewCell {
     static let reuseId = "EMKit.ConversationCell"
 
-    private let avatarView = UILabel()
+    private let avatarView = EMAvatarView()
     private let titleLabel = UILabel()
+    private let pinIcon = UIImageView()
     private let previewLabel = UILabel()
     private let timeLabel = UILabel()
+    private let muteIcon = UIImageView()
     private let badgeLabel = UILabel()
-    private let statusLabel = UILabel()
+    private let separatorLine = UIView()
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -23,110 +26,153 @@ final class ConversationCell: UITableViewCell {
     }
 
     private func setupViews() {
-        avatarView.font = .systemFont(ofSize: 16, weight: .semibold)
-        avatarView.textColor = .white
-        avatarView.textAlignment = .center
-        avatarView.layer.cornerRadius = 22
-        avatarView.layer.masksToBounds = true
+        selectionStyle = .default
         avatarView.translatesAutoresizingMaskIntoConstraints = false
 
-        titleLabel.font = .systemFont(ofSize: 16, weight: .medium)
-        titleLabel.textColor = .label
+        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
+        titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        previewLabel.font = .systemFont(ofSize: 13)
-        previewLabel.textColor = .secondaryLabel
+        pinIcon.image = UIImage(systemName: "pin.fill")
+        pinIcon.contentMode = .scaleAspectFit
+        pinIcon.translatesAutoresizingMaskIntoConstraints = false
+
+        previewLabel.font = .systemFont(ofSize: 13.5)
         previewLabel.lineBreakMode = .byTruncatingTail
         previewLabel.translatesAutoresizingMaskIntoConstraints = false
 
         timeLabel.font = .systemFont(ofSize: 12)
-        timeLabel.textColor = .tertiaryLabel
+        timeLabel.textAlignment = .right
+        timeLabel.setContentHuggingPriority(.required, for: .horizontal)
+        timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         timeLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        statusLabel.font = .systemFont(ofSize: 11)
-        statusLabel.textColor = .secondaryLabel
-        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        muteIcon.image = UIImage(systemName: "bell.slash.fill")
+        muteIcon.contentMode = .scaleAspectFit
+        muteIcon.translatesAutoresizingMaskIntoConstraints = false
 
         badgeLabel.font = .systemFont(ofSize: 11, weight: .bold)
         badgeLabel.textColor = .white
-        badgeLabel.backgroundColor = .systemRed
         badgeLabel.textAlignment = .center
-        badgeLabel.layer.cornerRadius = 9
+        badgeLabel.layer.cornerRadius = 9.5
         badgeLabel.layer.masksToBounds = true
+        badgeLabel.setContentHuggingPriority(.required, for: .horizontal)
+        badgeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         badgeLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        separatorLine.translatesAutoresizingMaskIntoConstraints = false
 
         contentView.addSubview(avatarView)
         contentView.addSubview(titleLabel)
+        contentView.addSubview(pinIcon)
         contentView.addSubview(previewLabel)
         contentView.addSubview(timeLabel)
-        contentView.addSubview(statusLabel)
+        contentView.addSubview(muteIcon)
         contentView.addSubview(badgeLabel)
+        contentView.addSubview(separatorLine)
 
         NSLayoutConstraint.activate([
             avatarView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
             avatarView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            avatarView.widthAnchor.constraint(equalToConstant: 44),
-            avatarView.heightAnchor.constraint(equalToConstant: 44),
+            avatarView.widthAnchor.constraint(equalToConstant: 46),
+            avatarView.heightAnchor.constraint(equalToConstant: 46),
 
-            titleLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
+            titleLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 13),
             titleLabel.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 12),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: timeLabel.leadingAnchor, constant: -8),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: pinIcon.leadingAnchor, constant: -4),
+
+            pinIcon.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            pinIcon.trailingAnchor.constraint(lessThanOrEqualTo: timeLabel.leadingAnchor, constant: -6),
+            pinIcon.widthAnchor.constraint(equalToConstant: 12),
+            pinIcon.heightAnchor.constraint(equalToConstant: 12),
 
             timeLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             timeLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
 
-            previewLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 4),
+            previewLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 5),
             previewLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            previewLabel.trailingAnchor.constraint(lessThanOrEqualTo: badgeLabel.leadingAnchor, constant: -8),
-            previewLabel.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -12),
+            previewLabel.trailingAnchor.constraint(lessThanOrEqualTo: muteIcon.leadingAnchor, constant: -6),
+
+            muteIcon.centerYAnchor.constraint(equalTo: previewLabel.centerYAnchor),
+            muteIcon.trailingAnchor.constraint(equalTo: badgeLabel.leadingAnchor, constant: -6),
+            muteIcon.widthAnchor.constraint(equalToConstant: 13),
+            muteIcon.heightAnchor.constraint(equalToConstant: 13),
 
             badgeLabel.centerYAnchor.constraint(equalTo: previewLabel.centerYAnchor),
             badgeLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
-            badgeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 18),
-            badgeLabel.heightAnchor.constraint(equalToConstant: 18),
+            badgeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 19),
+            badgeLabel.heightAnchor.constraint(equalToConstant: 19),
 
-            statusLabel.centerYAnchor.constraint(equalTo: previewLabel.centerYAnchor),
-            statusLabel.trailingAnchor.constraint(equalTo: badgeLabel.leadingAnchor, constant: -6),
+            separatorLine.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            separatorLine.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            separatorLine.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            separatorLine.heightAnchor.constraint(equalToConstant: 0.5),
         ])
     }
 
     func configure(with conv: Conversation, theme: EMKitTheme) {
         let displayName = conv.name ?? conv.conversationId
-        avatarView.text = String(displayName.prefix(1)).uppercased()
-        avatarView.backgroundColor = conv.type == .group ? .systemIndigo : theme.primaryColor
+        avatarView.configure(
+            name: displayName,
+            seed: conv.conversationId,
+            avatarUrl: conv.avatarUrl,
+            isGroup: conv.type == .group,
+            cornerRadius: 13,
+            fontSize: 17
+        )
 
-        titleLabel.text = conv.isPinned ? "📌 \(displayName)" : displayName
+        titleLabel.text = displayName
+        titleLabel.textColor = theme.incomingTextColor
+        pinIcon.tintColor = theme.primaryColor
+        pinIcon.isHidden = !conv.isPinned
+
         previewLabel.text = conv.lastMessage?.previewText ?? "暂无消息"
-        statusLabel.text = conv.isMuted ? "🔕" : ""
-        timeLabel.text = Self.formatTime(conv.lastMessageAt)
+        previewLabel.textColor = theme.mutedColor
 
+        timeLabel.text = Self.formatTime(conv.lastMessageAt)
+        timeLabel.textColor = theme.mutedColor
+
+        muteIcon.tintColor = theme.mutedColor
+        muteIcon.isHidden = !conv.isMuted
+
+        badgeLabel.backgroundColor = conv.isMuted ? theme.mutedColor : theme.badgeColor
         if conv.unreadCount > 0 {
             badgeLabel.isHidden = false
-            badgeLabel.text = conv.unreadCount > 99 ? "99+" : " \(conv.unreadCount) "
+            badgeLabel.text = conv.unreadCount > 99 ? " 99+ " : " \(conv.unreadCount) "
         } else {
             badgeLabel.isHidden = true
         }
-        backgroundColor = conv.isPinned ? .tertiarySystemBackground : theme.backgroundColor
+
+        separatorLine.backgroundColor = theme.lineColor
+        backgroundColor = conv.isPinned ? theme.softColor : theme.surfaceColor
+        contentView.backgroundColor = backgroundColor
     }
 
     private static func formatTime(_ ms: Int) -> String {
         guard ms > 0 else { return "" }
         let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
+        let cal = Calendar.current
         let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
+        formatter.dateFormat = cal.isDateInToday(date) ? "HH:mm" : "MM/dd"
         return formatter.string(from: date)
     }
 }
 
 // MARK: - 会话列表页面
 
-/// 一期会话列表页面（对应 PageIds.conversationList）
+/// 一期会话列表页面（对应 PageIds.conversationList，严格对齐设计稿 02）
 @MainActor
 public final class ConversationListViewController: UIViewController {
 
     private let kit: Kit
+    private lazy var searchBarView = EMSearchBarView(placeholder: "搜索会话或消息", theme: kit.theme)
     private let tableView = UITableView(frame: .zero, style: .plain)
-    private var conversations: [Conversation] = []
+    private let emptyLabel = UILabel()
+    private let refreshControl = UIRefreshControl()
+
+    private var allConversations: [Conversation] = []
+    private var filteredConversations: [Conversation] = []
+    private var searchKeyword: String = ""
 
     /// 自定义点击会话回调（不设置时默认推入 `ChatViewController`）
     public var onSelectConversation: ((Conversation) -> Void)?
@@ -134,7 +180,7 @@ public final class ConversationListViewController: UIViewController {
     public init(kit: Kit = .shared) {
         self.kit = kit
         super.init(nibName: nil, bundle: nil)
-        self.title = "会话"
+        self.title = "消息"
     }
 
     required init?(coder: NSCoder) {
@@ -145,34 +191,85 @@ public final class ConversationListViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = kit.theme.backgroundColor
 
-        // 右上角：发起单聊/建群菜单按钮
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
-            barButtonSystemItem: .add,
-            target: self,
-            action: #selector(didTapAdd)
-        )
+        if let nav = navigationController {
+            kit.theme.applyNavigationBarAppearance(to: nav)
+        }
 
+        // 右上角设计稿风格圆形 + 菜单按钮
+        let addBtn = UIButton(type: .system)
+        addBtn.setImage(UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)), for: .normal)
+        addBtn.tintColor = kit.theme.primaryColor
+        addBtn.backgroundColor = kit.theme.softColor
+        addBtn.layer.cornerRadius = 15
+        addBtn.frame = CGRect(x: 0, y: 0, width: 30, height: 30)
+        addBtn.addTarget(self, action: #selector(didTapAdd), for: .touchUpInside)
+        addBtn.accessibilityIdentifier = "conv_add_button"
+        navigationItem.rightBarButtonItem = UIBarButtonItem(customView: addBtn)
+
+        searchBarView.translatesAutoresizingMaskIntoConstraints = false
+        searchBarView.onTextChanged = { [weak self] text in
+            self?.searchKeyword = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            self?.applyFilter()
+        }
+
+        tableView.backgroundColor = kit.theme.backgroundColor
+        tableView.separatorStyle = .none
+        tableView.keyboardDismissMode = .onDrag
         tableView.register(ConversationCell.self, forCellReuseIdentifier: ConversationCell.reuseId)
         tableView.dataSource = self
         tableView.delegate = self
-        tableView.rowHeight = 68
+        tableView.rowHeight = 72
         tableView.translatesAutoresizingMaskIntoConstraints = false
+
+        refreshControl.tintColor = kit.theme.primaryColor
+        refreshControl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
+        tableView.refreshControl = refreshControl
+
+        emptyLabel.text = "暂无会话\n点击右上角「+」发起单聊、建群或添加好友"
+        emptyLabel.font = .systemFont(ofSize: 14)
+        emptyLabel.textColor = kit.theme.mutedColor
+        emptyLabel.textAlignment = .center
+        emptyLabel.numberOfLines = 0
+        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        view.addSubview(searchBarView)
         view.addSubview(tableView)
+        view.addSubview(emptyLabel)
 
         NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: view.topAnchor),
+            searchBarView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            searchBarView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            searchBarView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+
+            tableView.topAnchor.constraint(equalTo: searchBarView.bottomAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+
+            emptyLabel.centerXAnchor.constraint(equalTo: tableView.centerXAnchor),
+            emptyLabel.centerYAnchor.constraint(equalTo: tableView.centerYAnchor, constant: -30),
+            emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 32),
+            emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
         ])
 
         // 订阅数据层会话变更
         SdkBridge.shared.subscribeConversations { [weak self] list in
-            self?.conversations = list
-            self?.tableView.reloadData()
+            guard let self else { return }
+            self.allConversations = list
+            self.applyFilter()
+            let totalUnread = list.filter { !$0.isMuted }.reduce(0) { $0 + $1.unreadCount }
+            self.navigationController?.tabBarItem.badgeValue = totalUnread > 0 ? (totalUnread > 99 ? "99+" : "\(totalUnread)") : nil
+            self.navigationController?.tabBarItem.badgeColor = self.kit.theme.badgeColor
         }
 
-        // 触发一次会话加载
+        loadConversations()
+    }
+
+    @objc private func handleRefresh() {
+        loadConversations()
+    }
+
+    private func loadConversations() {
         Task { [weak self] in
             guard let self else { return }
             _ = try? await self.kit.run(
@@ -180,52 +277,47 @@ public final class ConversationListViewController: UIViewController {
                 ConversationLoadListInput(),
                 ctx: self.kit.makeInternalCtx(flowName: PageIds.conversationList)
             )
+            self.refreshControl.endRefreshing()
         }
     }
 
+    private func applyFilter() {
+        if searchKeyword.isEmpty {
+            filteredConversations = allConversations
+        } else {
+            let kw = searchKeyword.lowercased()
+            filteredConversations = allConversations.filter { conv in
+                (conv.name ?? "").lowercased().contains(kw)
+                    || conv.conversationId.lowercased().contains(kw)
+                    || (conv.lastMessage?.previewText.lowercased().contains(kw) ?? false)
+            }
+        }
+        emptyLabel.isHidden = !filteredConversations.isEmpty
+        tableView.reloadData()
+    }
+
     @objc private func didTapAdd() {
-        let sheet = UIAlertController(title: "新建", message: nil, preferredStyle: .actionSheet)
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
         sheet.addAction(UIAlertAction(title: "发起单聊", style: .default) { [weak self] _ in
-            self?.promptNewSingleChat()
+            guard let self else { return }
+            let picker = StartSingleChatViewController(kit: self.kit)
+            picker.hidesBottomBarWhenPushed = true
+            self.navigationController?.pushViewController(picker, animated: true)
         })
-        sheet.addAction(UIAlertAction(title: "创建群聊", style: .default) { [weak self] _ in
-            self?.promptCreateGroup()
+        sheet.addAction(UIAlertAction(title: "发起群聊", style: .default) { [weak self] _ in
+            guard let self else { return }
+            let createVC = CreateGroupViewController(kit: self.kit)
+            createVC.hidesBottomBarWhenPushed = true
+            self.navigationController?.pushViewController(createVC, animated: true)
+        })
+        sheet.addAction(UIAlertAction(title: "添加好友", style: .default) { [weak self] _ in
+            guard let self else { return }
+            let addVC = AddContactViewController(kit: self.kit)
+            addVC.hidesBottomBarWhenPushed = true
+            self.navigationController?.pushViewController(addVC, animated: true)
         })
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
         present(sheet, animated: true)
-    }
-
-    private func promptNewSingleChat() {
-        let alert = UIAlertController(title: "发起单聊", message: "请输入对方用户 ID", preferredStyle: .alert)
-        alert.addTextField { $0.placeholder = "例如 emkit_bot" }
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        alert.addAction(UIAlertAction(title: "进入聊天", style: .default) { [weak self] _ in
-            guard let self, let uid = alert.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines), !uid.isEmpty else { return }
-            let chatVC = ChatViewController(conversationId: uid, conversationType: .single, kit: self.kit)
-            self.navigationController?.pushViewController(chatVC, animated: true)
-        })
-        present(alert, animated: true)
-    }
-
-    private func promptCreateGroup() {
-        let alert = UIAlertController(title: "创建群聊", message: "输入群名称和成员 ID（逗号分隔）", preferredStyle: .alert)
-        alert.addTextField { $0.placeholder = "群名称" }
-        alert.addTextField { $0.placeholder = "成员 ID，如 emkit_bot" }
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        alert.addAction(UIAlertAction(title: "创建", style: .default) { [weak self] _ in
-            guard let self else { return }
-            let name = alert.textFields?[0].text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "新建群聊"
-            let rawMembers = alert.textFields?[1].text ?? ""
-            let members = rawMembers.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-            Task {
-                let ctx = self.kit.makeInternalCtx(flowName: FlowNames.groupCreateFlow)
-                if let out = try? await self.kit.run(Ops.groupCreate, GroupCreateInput(name: name.isEmpty ? "新建群聊" : name, memberIds: members, allowMemberInvite: true), ctx: ctx) {
-                    let chatVC = ChatViewController(conversationId: out.groupId, conversationType: .group, kit: self.kit)
-                    self.navigationController?.pushViewController(chatVC, animated: true)
-                }
-            }
-        })
-        present(alert, animated: true)
     }
 }
 
@@ -234,40 +326,48 @@ public final class ConversationListViewController: UIViewController {
 extension ConversationListViewController: UITableViewDataSource, UITableViewDelegate {
 
     public func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        conversations.count
+        filteredConversations.count
     }
 
     public func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: ConversationCell.reuseId, for: indexPath) as! ConversationCell
-        cell.configure(with: conversations[indexPath.row], theme: kit.theme)
+        cell.configure(with: filteredConversations[indexPath.row], theme: kit.theme)
         return cell
     }
 
     public func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        let conv = conversations[indexPath.row]
+        let conv = filteredConversations[indexPath.row]
         if let onSelectConversation {
             onSelectConversation(conv)
             return
         }
-        let chatVC = ChatViewController(conversationId: conv.conversationId, conversationType: conv.type, kit: kit)
+        let chatVC = ChatViewController(conversationId: conv.conversationId, conversationType: conv.type, displayName: conv.name, kit: kit)
+        chatVC.hidesBottomBarWhenPushed = true
         navigationController?.pushViewController(chatVC, animated: true)
     }
 
     public func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
-        let conv = conversations[indexPath.row]
+        let conv = filteredConversations[indexPath.row]
         let ctx = kit.makeInternalCtx(flowName: PageIds.conversationList)
 
         let deleteAction = UIContextualAction(style: .destructive, title: "删除") { [weak self] _, _, done in
-            Task { @MainActor in
-                try? await self?.kit.run(
-                    Ops.conversationDelete,
-                    ConversationDeleteInput(conversationId: conv.conversationId, type: conv.type, deleteMessages: true),
-                    ctx: ctx
-                )
-                done(true)
-            }
+            guard let self else { done(false); return }
+            let alert = UIAlertController(title: "删除会话", message: "确定删除与 \(conv.name ?? conv.conversationId) 的会话记录？", preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in done(false) })
+            alert.addAction(UIAlertAction(title: "删除", style: .destructive) { _ in
+                Task { @MainActor in
+                    try? await self.kit.run(
+                        Ops.conversationDelete,
+                        ConversationDeleteInput(conversationId: conv.conversationId, type: conv.type, deleteMessages: true),
+                        ctx: ctx
+                    )
+                    done(true)
+                }
+            })
+            self.present(alert, animated: true)
         }
+        deleteAction.backgroundColor = kit.theme.badgeColor
 
         let pinAction = UIContextualAction(style: .normal, title: conv.isPinned ? "取消置顶" : "置顶") { [weak self] _, _, done in
             Task { @MainActor in
@@ -279,7 +379,7 @@ extension ConversationListViewController: UITableViewDataSource, UITableViewDele
                 done(true)
             }
         }
-        pinAction.backgroundColor = .systemBlue
+        pinAction.backgroundColor = kit.theme.primaryColor
 
         let muteAction = UIContextualAction(style: .normal, title: conv.isMuted ? "取消免打扰" : "免打扰") { [weak self] _, _, done in
             Task { @MainActor in
@@ -291,8 +391,109 @@ extension ConversationListViewController: UITableViewDataSource, UITableViewDele
                 done(true)
             }
         }
-        muteAction.backgroundColor = .systemOrange
+        muteAction.backgroundColor = UIColor(red: 201 / 255.0, green: 122 / 255.0, blue: 22 / 255.0, alpha: 1)
 
         return UISwipeActionsConfiguration(actions: [deleteAction, muteAction, pinAction])
+    }
+}
+
+// MARK: - 发起单聊（选择好友或搜索进入聊天）
+
+/// 发起单聊页面：展示好友列表并支持输入用户 ID 直接发起单聊
+@MainActor
+final class StartSingleChatViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+    private let kit: Kit
+    private lazy var searchBarView = EMSearchBarView(placeholder: "搜索好友或输入用户 ID 回车", theme: kit.theme)
+    private let tableView = UITableView(frame: .zero, style: .plain)
+    private var contacts: [User] = []
+    private var filtered: [User] = []
+
+    init(kit: Kit) {
+        self.kit = kit
+        super.init(nibName: nil, bundle: nil)
+        self.title = "发起单聊"
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("不支持 Storyboard 初始化")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = kit.theme.backgroundColor
+
+        searchBarView.translatesAutoresizingMaskIntoConstraints = false
+        searchBarView.onTextChanged = { [weak self] text in
+            self?.filter(text)
+        }
+        searchBarView.onSubmit = { [weak self] text in
+            let uid = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let self, !uid.isEmpty else { return }
+            self.openChat(userId: uid, displayName: nil)
+        }
+
+        tableView.backgroundColor = kit.theme.backgroundColor
+        tableView.separatorColor = kit.theme.lineColor
+        tableView.keyboardDismissMode = .onDrag
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.rowHeight = 60
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+
+        view.addSubview(searchBarView)
+        view.addSubview(tableView)
+        NSLayoutConstraint.activate([
+            searchBarView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            searchBarView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            searchBarView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+
+            tableView.topAnchor.constraint(equalTo: searchBarView.bottomAnchor),
+            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+
+        SdkBridge.shared.subscribeContacts { [weak self] list in
+            guard let self else { return }
+            self.contacts = list
+            self.filter(self.searchBarView.textField.text ?? "")
+        }
+    }
+
+    private func filter(_ keyword: String) {
+        let kw = keyword.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        filtered = kw.isEmpty ? contacts : contacts.filter {
+            $0.userId.lowercased().contains(kw) || ($0.nickname ?? "").lowercased().contains(kw)
+        }
+        tableView.reloadData()
+    }
+
+    private func openChat(userId: String, displayName: String?) {
+        let chatVC = ChatViewController(conversationId: userId, conversationType: .single, displayName: displayName, kit: kit)
+        chatVC.hidesBottomBarWhenPushed = true
+        if var vcs = navigationController?.viewControllers {
+            vcs.removeLast()
+            vcs.append(chatVC)
+            navigationController?.setViewControllers(vcs, animated: true)
+        } else {
+            navigationController?.pushViewController(chatVC, animated: true)
+        }
+    }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        filtered.count
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = ContactRowCell(style: .default, reuseIdentifier: nil)
+        let u = filtered[indexPath.row]
+        cell.configure(title: u.nickname ?? u.userId, subtitle: u.userId, avatarUrl: u.avatarUrl, seed: u.userId, theme: kit.theme)
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        let u = filtered[indexPath.row]
+        openChat(userId: u.userId, displayName: u.nickname)
     }
 }

@@ -105,6 +105,23 @@ EMKit 遵循严格的单向依赖与分层边界：**`HyphenateChat 5.x SDK` →
       <sub>名片、文本、图片、3″ 声波语音、视频、文件双态、位置静态地图卡片与居中时间条</sub>
     </td>
   </tr>
+  <tr>
+    <td align="center" valign="top">
+      <img src="./docs/images/10_phase2_chat.png" width="220" alt="二期高阶消息综合态" /><br />
+      <b>10. [二期] 高阶消息综合态</b><br />
+      <sub>置顶横幅、引用回复、已编辑标注、表情回应胶囊、译文卡片与合并转发卡片</sub>
+    </td>
+    <td align="center" valign="top">
+      <img src="./docs/images/11_phase2_multiselect.png" width="220" alt="二期多选与批量操作" /><br />
+      <b>11. [二期] 多选与批量转发</b><br />
+      <sub>左侧复选框勾选态与底部逐条转发 / 合并转发 / 批量删除工具栏</sub>
+    </td>
+    <td align="center" valign="top">
+      <img src="./docs/images/12_phase2_combine_detail.png" width="220" alt="二期合并转发详情页" /><br />
+      <b>12. [二期] 合并转发详情页</b><br />
+      <sub><code>CombineDetailViewController</code> 完整呈现合并聊天记录子消息</sub>
+    </td>
+  </tr>
 </table>
 
 ---

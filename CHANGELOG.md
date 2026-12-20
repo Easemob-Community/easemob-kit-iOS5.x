@@ -11,6 +11,7 @@
   1. **通讯录中文拼音 A–Z / `#` 分组排序（`ContactIndexHelper`）**：基于系统 `CFStringTransform(.toLatin)` + `stripDiacritics` 零依赖提取中文拼音首字母，支持英文首字母归一化、数字/符号归入 `#` 及按昵称（无则回退 `userId`）组内稳定排序，并补齐单元测试 `ContactIndexHelperTests`。
   2. **通讯录右侧滑动字母索引栏与居中放大气泡（`ContactListViewController`）**：保留顶部搜索栏及「新的朋友」「我的群聊」固定入口区；下方好友按 `A`–`Z` / `#` 分区渲染浅灰标题头；右侧叠加自定义竖排 `A–Z #` 索引条（支持点击与 `UIPanGestureRecognizer` 连续上下滑动定位、当前命中字母翡翠绿 `#0E8A78` 圆底白字高亮），滑动或点击时屏幕中央弹出半透明圆形大号字母气泡并在松手后平滑隐藏。
   3. **群详情页对齐 Flutter（`GroupInfoDetailViewController`）**：重构为浅灰白底色 `#F2F5F4` + 三段圆角卡片布局——顶部展示群头像、群名称、群 ID；中间卡片包含「群成员（含人数与右箭头）」和「群话题（点击触发后续期 `featureUnavailable` 事件）」；底部独立圆角白卡片放置按群主身份自动切换的红色「退出群聊 / 解散群聊」按钮。
+  4. **补全自包含中文开发者文档**：新增完整 `README.md`（含架构分层、一期能力清单、9 张实拍界面截图展示、SPM 集成步骤、5 分钟快速上手、UIKit/SwiftUI 嵌入、事件与上传下载双进度监听、常见问题排障）与 `docs/customization.md`（覆盖五档 UI 定制、四档行为介入、位置静态地图卡片收发双方向端到端案例、流程编排、数据层 `upsertUsers` 与 `EmPlugin` 插件开发及冲突治理）。
 
 ## [0.2.3] - 2026-12-20
 

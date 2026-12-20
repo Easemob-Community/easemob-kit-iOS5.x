@@ -2,6 +2,17 @@
 
 所有 `EMKit`（环信 UIKit 5.x iOS 端）的重要变更均记录在本文件中。
 
+## [0.2.5] - 2026-12-20
+
+- **修改人**：dujiepeng
+- **修改时间**：2026-12-20
+- **修改版本**：`0.2.5`
+- **修改内容**：
+  1. **内置 iOS Demo 工程（`demo/`）**：将 `ios-demo` 源码、资源与 `EasemobDemo.xcodeproj` 迁移合并至 `demo/` 目录（已排除 `.git`、`.build`、`DerivedData`、`xcuserdata`、`.DS_Store` 等临时产物），并将工程本地 Swift Package 依赖路径由 `../easemob-uikit-iOS5.x` 调整为 `..`，保证根目录 `Package.swift` 仅暴露 `Sources/EMKit` 与 `Tests/EMKitTests`。
+  2. **补充 `.gitignore` 规则**：新增 `DerivedData/`、`demo/.build/`、`demo/DerivedData/`、`xcuserdata/`、`*.xcuserstate` 忽略规则，避免 Xcode 临时文件污染工作区。
+  3. **更新 `README.md` 文档**：新增「运行本仓库 Demo 与配套 AppServer」章节，说明直接打开 `demo/EasemobDemo.xcodeproj` 运行方式，关联配套服务端仓库 `https://github.com/Easemob-Community/server-demo` 及其核心能力与 3 步本地启动指南。
+  4. **编译验证**：在 iOS 模拟器上通过 `xcodebuild build` 全量编译验证（`BUILD SUCCEEDED`）。
+
 ## [0.2.4] - 2026-12-20
 
 - **修改人**：dujiepeng

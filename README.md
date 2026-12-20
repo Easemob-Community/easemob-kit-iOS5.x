@@ -1,6 +1,6 @@
 # EMKit — 环信 UIKit 5.x (iOS)
 
-**EMKit** 是面向第三方开发者的 **环信 IM 5.x 原生 iOS UIKit 组件库**（当前版本 `0.2.4`），基于纯 Swift 与 UIKit（消息列表采用 `UICollectionView`）从头自研，同时对外提供 SwiftUI 封装入口与插槽桥接。只需少量配置，即可在 iOS 应用中快速落地完整的单聊、群聊、会话列表、通讯录与好友申请体验。
+**EMKit** 是面向第三方开发者的 **环信 IM 5.x 原生 iOS UIKit 组件库**（当前版本 `0.2.5`），基于纯 Swift 与 UIKit（消息列表采用 `UICollectionView`）从头自研，同时对外提供 SwiftUI 封装入口与插槽桥接。只需少量配置，即可在 iOS 应用中快速落地完整的单聊、群聊、会话列表、通讯录与好友申请体验。
 
 ---
 
@@ -12,6 +12,7 @@
 - [环境与依赖要求](#环境与依赖要求)
 - [安装与集成方式](#安装与集成方式)
 - [5 分钟快速上手](#5-分钟快速上手)
+- [运行本仓库 Demo 与配套 AppServer](#运行本仓库-demo-与配套-appserver)
 - [导航与页面嵌入说明](#导航与页面嵌入说明)
 - [事件监听与宿主反馈](#事件监听与宿主反馈)
 - [常见问题排障](#常见问题排障)
@@ -254,6 +255,42 @@ func loginAndEnterIM(userId: String, in window: UIWindow) async {
 
 ---
 
+## 运行本仓库 Demo 与配套 AppServer
+
+本仓库已内置完整的 iOS 演示工程 [`demo/EasemobDemo.xcodeproj`](./demo/EasemobDemo.xcodeproj)，通过本地相对路径（`..`）直接引用仓库根目录的 `EMKit` SPM 包，开箱即可编译体验完整的一期能力（单聊、群聊、会话列表、中文拼音通讯录、富媒体双进度与位置静态地图卡片）。
+
+Demo 配套使用的示例业务服务端仓库为：**[`https://github.com/Easemob-Community/server-demo`](https://github.com/Easemob-Community/server-demo)**，负责演示客户端与自有 AppServer 的标准分层对接，提供以下能力：
+
+- **账号注册登录**：提供业务侧账号注册与用户名/密码登录，签发 App 会话态（JWT）；
+- **环信 5.x Token 下发与续期**：由服务端安全持有环信 REST Client ID / Secret，通过 `grant_type=inherit` 签发并续期环信 IM Token（客户端代码不出现任何密钥）；
+- **用户资料与搜索**：提供用户昵称/头像批量查询与关键词模糊搜索，供 Demo 接入 `userInfoProvider` 与覆写 `Ops.contactSearchUser`；
+- **模拟静态地图 `/api/mock-map`**：按经纬度返回静态地图预览图，供 Demo 演示通过 `registerMessageRenderer` 自定义位置消息卡片。
+
+### 3 步本地启动运行
+
+1. **克隆并配置配套 AppServer**：
+   ```bash
+   git clone https://github.com/Easemob-Community/server-demo.git
+   cd server-demo
+   cp .env.example .env
+   ```
+   在 `.env` 中填入你的环信 `EASEMOB_APP_KEY`、`EASEMOB_ORG_NAME`、`EASEMOB_APP_NAME`、`EASEMOB_CLIENT_ID`、`EASEMOB_CLIENT_SECRET` 等凭据。
+
+2. **启动本地 AppServer**：
+   ```bash
+   npm install
+   npm run dev
+   ```
+   服务默认监听 **`http://127.0.0.1:3000`**（可通过 `GET http://127.0.0.1:3000/health` 验证健康状态）。
+
+3. **在 Xcode 中打开并运行 Demo**：
+   ```bash
+   open demo/EasemobDemo.xcodeproj
+   ```
+   选择任意 iOS 15+ 模拟器（Simulator）并运行 `EasemobDemo` Scheme。模拟器默认访问本机 `http://127.0.0.1:3000`（`localhost:3000`）；如使用真机或自定义地址，可在 Scheme 环境变量中配置 `SERVER_DEMO_URL` 或修改 [`demo/EasemobDemo/EasemobConfig.swift`](./demo/EasemobDemo/EasemobConfig.swift)。
+
+---
+
 ## 导航与页面嵌入说明
 
 ### UIKit 集成方式
@@ -407,4 +444,4 @@ Task {
 ## 文档导航
 
 - [自定义与扩展指南（docs/customization.md）](./docs/customization.md) — 深入讲解五档 UI 定制、四档行为介入、位置静态地图卡片端到端案例、流程编排与插件开发。
-- [变更日志（CHANGELOG.md）](./CHANGELOG.md) — 查看 `0.1.0` 至 `0.2.4` 各版本功能迭代与变更记录。
+- [变更日志（CHANGELOG.md）](./CHANGELOG.md) — 查看 `0.1.0` 至 `0.2.5` 各版本功能迭代与变更记录。

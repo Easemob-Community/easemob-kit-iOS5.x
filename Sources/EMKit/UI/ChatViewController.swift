@@ -61,18 +61,23 @@ public final class ComposerPlusGridView: UIView {
         fatalError("不支持 Storyboard 初始化")
     }
 
+    private var lastLayoutSize: CGSize = .zero
+
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.size != lastLayoutSize, bounds.width > 0 else { return }
+        lastLayoutSize = bounds.size
+        rebuildPages()
+    }
+
     /// 绑定动作列表并重新分页布局
     public func configure(actions: [KitAction], theme: EMKitTheme = .default) {
         self.actions = actions
         self.theme = theme
         backgroundColor = theme.backgroundColor
         pageControl.currentPageIndicatorTintColor = theme.primaryColor
+        lastLayoutSize = .zero
         setNeedsLayout()
-    }
-
-    public override func layoutSubviews() {
-        super.layoutSubviews()
-        rebuildPages()
     }
 
     private func rebuildPages() {
@@ -871,6 +876,9 @@ public final class ChatViewController: UIViewController {
     }
 
     private func sendAttachmentMessage(type: MessageType, attachment: Attachment) {
+        if isPlusPanelVisible {
+            dismissInput()
+        }
         let from = SdkBridge.shared.currentUserId ?? ""
         let msg = Message.makeAttachment(
             conversationId: conversationId,
@@ -1131,6 +1139,8 @@ extension ChatViewController: PHPickerViewControllerDelegate, UIImagePickerContr
 
     public func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
         guard let url = urls.first else { return }
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
         let dest = FileManager.default.temporaryDirectory.appendingPathComponent("emkit_\(UUID().uuidString)_\(url.lastPathComponent)")
         try? FileManager.default.copyItem(at: url, to: dest)
         let size = (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? Int) ?? 0

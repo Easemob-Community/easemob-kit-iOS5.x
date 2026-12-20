@@ -4,8 +4,8 @@ import UIKit
 
 /// EMKit 版本号常量
 public enum EMKitVersion {
-    /// 当前语义化版本（0.2.0：UI 与交互全面对齐设计稿）
-    public static let current = "0.2.0"
+    /// 当前语义化版本（0.2.1：微信风视频三态气泡与居中时间分组条）
+    public static let current = "0.2.1"
 }
 
 // MARK: - Catalog 模型便利扩展

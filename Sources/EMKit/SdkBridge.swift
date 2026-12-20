@@ -1,5 +1,7 @@
+import AVFoundation
 import Foundation
 import HyphenateChat
+import UIKit
 
 // MARK: - KitConfig 配置
 
@@ -436,7 +438,25 @@ public final class SdkBridge: NSObject {
             }
             let displayName = msg.attachment?.fileName ?? (path as NSString).lastPathComponent
             let body = EMVideoMessageBody(localPath: path, displayName: displayName)
-            body.duration = Int32(max(1, (msg.attachment?.durationMs ?? 1000) / 1000))
+            // 自动读取视频真实时长并抽取首帧作为封面缩略图，确保接收端收到 thumbnailRemotePath
+            let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+            let realSec = Int(CMTimeGetSeconds(asset.duration).rounded())
+            let fallbackSec = max(1, (msg.attachment?.durationMs ?? 1000) / 1000)
+            body.duration = Int32(realSec > 0 ? realSec : fallbackSec)
+
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 480, height: 480)
+            if let cgImage = try? generator.copyCGImage(at: .zero, actualTime: nil) {
+                let thumbImg = UIImage(cgImage: cgImage)
+                if let jpegData = thumbImg.jpegData(compressionQuality: 0.78) {
+                    let thumbPath = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("emkit_vthumb_\(UUID().uuidString).jpg").path
+                    try? jpegData.write(to: URL(fileURLWithPath: thumbPath))
+                    body.thumbnailLocalPath = thumbPath
+                    body.thumbnailSize = thumbImg.size
+                }
+            }
             return body
         case .file:
             guard let path = msg.attachment?.localPath, !path.isEmpty else {
@@ -579,20 +599,35 @@ public final class SdkBridge: NSObject {
         }
     }
 
-    /// 下载消息附件并返回本地文件路径
-    public func downloadAttachment(messageId: String) async throws -> String {
+    /// 下载消息附件并返回本地文件路径（支持实时回调 0...100 进度，下载完成后自动刷新内存消息窗口）
+    public func downloadAttachment(
+        messageId: String,
+        onProgress: (@MainActor @Sendable (Int) -> Void)? = nil
+    ) async throws -> String {
         guard let sdkMsg = EMClient.shared().chatManager?.getMessageWithMessageId(messageId) else {
             throw KitError.invalidState("未找到消息: \(messageId)")
         }
         let downloaded: EMChatMessage = try await withCheckedThrowingContinuation { cont in
-            EMClient.shared().chatManager?.downloadMessageAttachment(sdkMsg, progress: nil) { msg, error in
-                if let error {
-                    cont.resume(throwing: SdkError(error))
-                } else {
-                    cont.resume(returning: msg ?? sdkMsg)
+            EMClient.shared().chatManager?.downloadMessageAttachment(
+                sdkMsg,
+                progress: { progress in
+                    let pct = Int(progress)
+                    Task { @MainActor in
+                        onProgress?(pct)
+                    }
+                },
+                completion: { msg, error in
+                    if let error {
+                        cont.resume(throwing: SdkError(error))
+                    } else {
+                        cont.resume(returning: msg ?? sdkMsg)
+                    }
                 }
-            }
+            )
         }
+        // 下载完成后同步更新数据层缓存与窗口，驱动气泡自动切换为已下载播放态
+        let converted = messageFromSdk(downloaded)
+        replaceLocalWithServer(localId: converted.messageId, serverMessage: converted)
         if let fileBody = downloaded.body as? EMFileMessageBody, let localPath = fileBody.localPath {
             return localPath
         }
@@ -1055,13 +1090,18 @@ public final class SdkBridge: NSObject {
             )
         case let b as EMVideoMessageBody:
             msgType = .video
+            let thumbSource = (b.thumbnailRemotePath?.isEmpty == false)
+                ? b.thumbnailRemotePath
+                : b.thumbnailLocalPath
             attachment = Attachment(
                 remoteUrl: b.remotePath,
                 localPath: b.localPath,
-                thumbnailUrl: b.thumbnailRemotePath,
+                thumbnailUrl: thumbSource,
                 fileName: b.displayName,
                 mimeType: "video/mp4",
                 sizeBytes: Int(b.fileLength),
+                width: Int(b.thumbnailSize.width),
+                height: Int(b.thumbnailSize.height),
                 durationMs: Int(b.duration) * 1000
             )
         case let b as EMFileMessageBody:

@@ -1,4 +1,5 @@
 import AVFoundation
+import AVKit
 import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
@@ -154,24 +155,224 @@ extension ComposerPlusGridView: UIScrollViewDelegate {
     }
 }
 
-// MARK: - 消息单元格（UICollectionViewCell，对齐设计稿 03 & 04）
+// MARK: - 微信风格视频消息气泡（封面 + 时长 + 播放/下载/进度三态）
 
-/// 消息列表单元格：带左右头像、翡翠绿/白底微直角气泡、7 类一期消息渲染与长按回调
+/// 视频消息覆盖层状态
+enum VideoOverlayState {
+    /// 已就绪（发送方本地已有视频，或接收方已下载完成）：显示播放按钮
+    case readyToPlay
+    /// 接收方尚未下载：显示下载按钮
+    case needDownload
+    /// 接收方正在下载（0...100）：显示环形进度条与百分比
+    case downloading(Int)
+}
+
+/// 微信风格视频气泡视图：圆角封面缩略图 + 右下角格式化时长 + 中央三态浮层
+@MainActor
+final class EMVideoBubbleView: UIView {
+    private let coverImageView = UIImageView()
+    private let bottomGradient = CAGradientLayer()
+    private let durationLabel = UILabel()
+    private let centerCircle = UIView()
+    private let centerIconView = UIImageView()
+    private let progressLabel = UILabel()
+    private let progressTrackLayer = CAShapeLayer()
+    private let progressRingLayer = CAShapeLayer()
+    private var currentKey: String?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = UIColor(red: 26 / 255.0, green: 34 / 255.0, blue: 32 / 255.0, alpha: 1)
+        layer.cornerRadius = 12
+        clipsToBounds = true
+
+        coverImageView.contentMode = .scaleAspectFill
+        coverImageView.clipsToBounds = true
+        coverImageView.translatesAutoresizingMaskIntoConstraints = false
+
+        bottomGradient.colors = [
+            UIColor.clear.cgColor,
+            UIColor.black.withAlphaComponent(0.55).cgColor,
+        ]
+        bottomGradient.locations = [0.55, 1.0]
+
+        durationLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+        durationLabel.textColor = .white
+        durationLabel.textAlignment = .right
+        durationLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        centerCircle.backgroundColor = UIColor.black.withAlphaComponent(0.38)
+        centerCircle.layer.cornerRadius = 24
+        centerCircle.layer.borderWidth = 1.6
+        centerCircle.layer.borderColor = UIColor.white.withAlphaComponent(0.92).cgColor
+        centerCircle.translatesAutoresizingMaskIntoConstraints = false
+
+        centerIconView.tintColor = .white
+        centerIconView.contentMode = .scaleAspectFit
+        centerIconView.translatesAutoresizingMaskIntoConstraints = false
+
+        progressLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+        progressLabel.textColor = .white
+        progressLabel.textAlignment = .center
+        progressLabel.isHidden = true
+        progressLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        // 环形下载进度条图层
+        let ringPath = UIBezierPath(
+            arcCenter: CGPoint(x: 24, y: 24),
+            radius: 21,
+            startAngle: -.pi / 2,
+            endAngle: .pi * 1.5,
+            clockwise: true
+        )
+        progressTrackLayer.path = ringPath.cgPath
+        progressTrackLayer.fillColor = UIColor.clear.cgColor
+        progressTrackLayer.strokeColor = UIColor.white.withAlphaComponent(0.28).cgColor
+        progressTrackLayer.lineWidth = 2.6
+        progressTrackLayer.isHidden = true
+
+        progressRingLayer.path = ringPath.cgPath
+        progressRingLayer.fillColor = UIColor.clear.cgColor
+        progressRingLayer.strokeColor = UIColor.white.cgColor
+        progressRingLayer.lineWidth = 2.8
+        progressRingLayer.lineCap = .round
+        progressRingLayer.strokeEnd = 0
+        progressRingLayer.isHidden = true
+
+        addSubview(coverImageView)
+        coverImageView.layer.addSublayer(bottomGradient)
+        addSubview(durationLabel)
+        addSubview(centerCircle)
+        centerCircle.layer.addSublayer(progressTrackLayer)
+        centerCircle.layer.addSublayer(progressRingLayer)
+        centerCircle.addSubview(centerIconView)
+        centerCircle.addSubview(progressLabel)
+
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 196),
+            heightAnchor.constraint(equalToConstant: 152),
+
+            coverImageView.topAnchor.constraint(equalTo: topAnchor),
+            coverImageView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            coverImageView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            coverImageView.trailingAnchor.constraint(equalTo: trailingAnchor),
+
+            durationLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            durationLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
+
+            centerCircle.centerXAnchor.constraint(equalTo: centerXAnchor),
+            centerCircle.centerYAnchor.constraint(equalTo: centerYAnchor),
+            centerCircle.widthAnchor.constraint(equalToConstant: 48),
+            centerCircle.heightAnchor.constraint(equalToConstant: 48),
+
+            centerIconView.centerXAnchor.constraint(equalTo: centerCircle.centerXAnchor),
+            centerIconView.centerYAnchor.constraint(equalTo: centerCircle.centerYAnchor),
+            centerIconView.widthAnchor.constraint(equalToConstant: 20),
+            centerIconView.heightAnchor.constraint(equalToConstant: 20),
+
+            progressLabel.centerXAnchor.constraint(equalTo: centerCircle.centerXAnchor),
+            progressLabel.centerYAnchor.constraint(equalTo: centerCircle.centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("不支持 Storyboard 初始化")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        bottomGradient.frame = coverImageView.bounds
+    }
+
+    /// 配置视频封面、格式化时长与中央三态（播放 / 下载 / 下载进度）
+    func configure(attachment: Attachment, state: VideoOverlayState, cacheKey: String) {
+        currentKey = cacheKey
+        let sec = max(1, (attachment.durationMs ?? 1000) / 1000)
+        durationLabel.text = String(format: "%d:%02d", sec / 60, sec % 60)
+
+        switch state {
+        case .readyToPlay:
+            centerCircle.layer.borderWidth = 1.6
+            centerIconView.isHidden = false
+            centerIconView.image = UIImage(systemName: "play.fill")
+            progressLabel.isHidden = true
+            progressTrackLayer.isHidden = true
+            progressRingLayer.isHidden = true
+        case .needDownload:
+            centerCircle.layer.borderWidth = 1.6
+            centerIconView.isHidden = false
+            centerIconView.image = UIImage(systemName: "arrow.down")
+            progressLabel.isHidden = true
+            progressTrackLayer.isHidden = true
+            progressRingLayer.isHidden = true
+        case .downloading(let pct):
+            let clamped = max(0, min(100, pct))
+            centerCircle.layer.borderWidth = 0
+            centerIconView.isHidden = true
+            progressLabel.isHidden = false
+            progressLabel.text = "\(clamped)%"
+            progressTrackLayer.isHidden = false
+            progressRingLayer.isHidden = false
+            progressRingLayer.strokeEnd = CGFloat(clamped) / 100.0
+        }
+
+        // 加载封面图：优先远端/本地 thumbnailUrl，若无则从本地视频抽帧
+        coverImageView.image = nil
+        let thumbUrl = attachment.thumbnailUrl
+        let localVideoPath = attachment.localPath
+        Task { [weak self] in
+            var loaded: UIImage?
+            if let thumbUrl, !thumbUrl.isEmpty {
+                if thumbUrl.hasPrefix("http") {
+                    loaded = await EMImageCache.shared.load(urlString: thumbUrl)
+                } else {
+                    loaded = await EMImageCache.shared.load(urlString: nil, localPath: thumbUrl)
+                }
+            }
+            if loaded == nil, let localVideoPath, FileManager.default.fileExists(atPath: localVideoPath) {
+                let key = "vframe:\(localVideoPath)"
+                if let cached = EMImageCache.shared.image(for: key) {
+                    loaded = cached
+                } else {
+                    let asset = AVURLAsset(url: URL(fileURLWithPath: localVideoPath))
+                    let gen = AVAssetImageGenerator(asset: asset)
+                    gen.appliesPreferredTrackTransform = true
+                    gen.maximumSize = CGSize(width: 480, height: 480)
+                    if let cg = try? gen.copyCGImage(at: .zero, actualTime: nil) {
+                        let img = UIImage(cgImage: cg)
+                        EMImageCache.shared.setImage(img, for: key)
+                        loaded = img
+                    }
+                }
+            }
+            guard let self, self.currentKey == cacheKey else { return }
+            self.coverImageView.image = loaded
+        }
+    }
+}
+
+// MARK: - 消息单元格（UICollectionViewCell，对齐设计稿 03 & 04 及微信居中时间分组）
+
+/// 消息列表单元格：带居中时间分组条、左右头像、翡翠绿/白底微直角气泡、微信风视频三态卡片与长按回调
 @MainActor
 final class MessageCollectionViewCell: UICollectionViewCell {
     static let reuseId = "EMKit.MessageCell"
 
+    private let timeHeaderLabel = UILabel()
+    private var timeHeaderHeightConstraint: NSLayoutConstraint!
     private let avatarView = EMAvatarView()
     private let senderLabel = UILabel()
     private let bubbleContainer = UIView()
     private let contentLabel = UILabel()
     private let thumbImageView = UIImageView()
+    private let videoBubbleView = EMVideoBubbleView()
     private let statusLabel = UILabel()
 
     private var outgoingConstraints: [NSLayoutConstraint] = []
     private var incomingConstraints: [NSLayoutConstraint] = []
     private var imageHeightConstraint: NSLayoutConstraint!
     private var imageWidthConstraint: NSLayoutConstraint!
+    private var videoConstraints: [NSLayoutConstraint] = []
     private var customBubbleView: UIView?
     private var currentMsgId: String?
 
@@ -188,6 +389,10 @@ final class MessageCollectionViewCell: UICollectionViewCell {
     }
 
     private func setupViews() {
+        timeHeaderLabel.font = .systemFont(ofSize: 11.5)
+        timeHeaderLabel.textAlignment = .center
+        timeHeaderLabel.translatesAutoresizingMaskIntoConstraints = false
+
         avatarView.translatesAutoresizingMaskIntoConstraints = false
 
         senderLabel.font = .systemFont(ofSize: 11)
@@ -213,28 +418,45 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         thumbImageView.isHidden = true
         thumbImageView.translatesAutoresizingMaskIntoConstraints = false
 
+        videoBubbleView.isHidden = true
+        videoBubbleView.translatesAutoresizingMaskIntoConstraints = false
+
         statusLabel.font = .systemFont(ofSize: 10.5)
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        contentView.addSubview(timeHeaderLabel)
         contentView.addSubview(avatarView)
         contentView.addSubview(senderLabel)
         contentView.addSubview(bubbleContainer)
         contentView.addSubview(statusLabel)
         bubbleContainer.addSubview(contentLabel)
         bubbleContainer.addSubview(thumbImageView)
+        bubbleContainer.addSubview(videoBubbleView)
 
+        timeHeaderHeightConstraint = timeHeaderLabel.heightAnchor.constraint(equalToConstant: 0)
         imageWidthConstraint = thumbImageView.widthAnchor.constraint(equalToConstant: 180)
         imageHeightConstraint = thumbImageView.heightAnchor.constraint(equalToConstant: 140)
+        videoConstraints = [
+            videoBubbleView.topAnchor.constraint(equalTo: bubbleContainer.topAnchor),
+            videoBubbleView.bottomAnchor.constraint(equalTo: bubbleContainer.bottomAnchor),
+            videoBubbleView.leadingAnchor.constraint(equalTo: bubbleContainer.leadingAnchor),
+            videoBubbleView.trailingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor),
+        ]
 
         // 通用约束
         NSLayoutConstraint.activate([
             contentView.widthAnchor.constraint(equalToConstant: UIScreen.main.bounds.width),
 
-            avatarView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
+            timeHeaderLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 2),
+            timeHeaderLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            timeHeaderLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            timeHeaderHeightConstraint,
+
+            avatarView.topAnchor.constraint(equalTo: timeHeaderLabel.bottomAnchor, constant: 6),
             avatarView.widthAnchor.constraint(equalToConstant: 36),
             avatarView.heightAnchor.constraint(equalToConstant: 36),
 
-            senderLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 4),
+            senderLabel.topAnchor.constraint(equalTo: timeHeaderLabel.bottomAnchor, constant: 4),
 
             bubbleContainer.topAnchor.constraint(equalTo: senderLabel.bottomAnchor, constant: 3),
             bubbleContainer.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: 0.68),
@@ -249,7 +471,7 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             thumbImageView.leadingAnchor.constraint(equalTo: bubbleContainer.leadingAnchor, constant: 4),
             thumbImageView.trailingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor, constant: -4),
 
-            statusLabel.topAnchor.constraint(equalTo: bubbleContainer.bottomAnchor, constant: 3),
+            statusLabel.topAnchor.constraint(equalTo: bubbleContainer.bottomAnchor, constant: 2),
             statusLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
         ])
 
@@ -280,10 +502,28 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         onTapBubble?()
     }
 
-    func configure(with message: Message, isGroup: Bool, kit: Kit) {
+    func configure(
+        with message: Message,
+        isGroup: Bool,
+        showTimeHeader: Bool,
+        downloadProgress: Int?,
+        kit: Kit
+    ) {
         currentMsgId = message.messageId
         let isOutgoing = message.direction == .send
         let theme = kit.theme
+
+        // 居中时间分组条（与微信一致：间隔 > 5 分钟才显示）
+        if showTimeHeader && message.timestamp > 0 {
+            timeHeaderLabel.text = Self.formatGroupTime(message.timestamp)
+            timeHeaderLabel.textColor = theme.mutedColor
+            timeHeaderLabel.isHidden = false
+            timeHeaderHeightConstraint.constant = 26
+        } else {
+            timeHeaderLabel.text = nil
+            timeHeaderLabel.isHidden = true
+            timeHeaderHeightConstraint.constant = 0
+        }
 
         NSLayoutConstraint.deactivate(outgoingConstraints)
         NSLayoutConstraint.deactivate(incomingConstraints)
@@ -310,13 +550,15 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         bubbleContainer.layer.borderWidth = isOutgoing ? 0 : 0.8
         bubbleContainer.layer.borderColor = theme.lineColor.cgColor
 
-        // 清理旧自定义气泡
+        // 清理旧自定义气泡与富媒体视图
         customBubbleView?.removeFromSuperview()
         customBubbleView = nil
         thumbImageView.isHidden = true
         thumbImageView.image = nil
         imageWidthConstraint.isActive = false
         imageHeightConstraint.isActive = false
+        videoBubbleView.isHidden = true
+        NSLayoutConstraint.deactivate(videoConstraints)
 
         if let customView = kit.renderCustomMessageBubble(message) {
             bubbleContainer.backgroundColor = .clear
@@ -331,6 +573,24 @@ final class MessageCollectionViewCell: UICollectionViewCell {
                 customView.trailingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor),
             ])
             customBubbleView = customView
+        } else if message.type == .video, let att = message.attachment {
+            // 微信风格视频气泡：圆角封面 + 时长 + 发送方播放 / 接收方下载与实时进度
+            bubbleContainer.backgroundColor = .clear
+            bubbleContainer.layer.borderWidth = 0
+            contentLabel.isHidden = true
+            videoBubbleView.isHidden = false
+            NSLayoutConstraint.activate(videoConstraints)
+
+            let hasLocalFile = Self.hasValidLocalFile(att.localPath)
+            let state: VideoOverlayState
+            if let pct = downloadProgress {
+                state = .downloading(pct)
+            } else if isOutgoing || hasLocalFile {
+                state = .readyToPlay
+            } else {
+                state = .needDownload
+            }
+            videoBubbleView.configure(attachment: att, state: state, cacheKey: message.messageId)
         } else if message.type == .image, let att = message.attachment {
             contentLabel.isHidden = true
             thumbImageView.isHidden = false
@@ -358,19 +618,26 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             contentLabel.text = renderText(for: message)
         }
 
+        // 不再在每条气泡底部显示重复时间，仅展示发送中 / 发送失败状态
         statusLabel.textColor = theme.mutedColor
         if isOutgoing {
             switch message.status {
             case .sending: statusLabel.text = "发送中..."
-            case .sent: statusLabel.text = Self.formatTime(message.timestamp)
             case .failed:
                 statusLabel.text = "发送失败"
                 statusLabel.textColor = theme.badgeColor
-            case .received: statusLabel.text = ""
+            case .sent, .received:
+                statusLabel.text = nil
             }
         } else {
-            statusLabel.text = Self.formatTime(message.timestamp)
+            statusLabel.text = nil
         }
+    }
+
+    static func hasValidLocalFile(_ path: String?) -> Bool {
+        guard let path, !path.isEmpty, FileManager.default.fileExists(atPath: path) else { return false }
+        let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0
+        return size > 0
     }
 
     private func renderText(for message: Message) -> String {
@@ -398,11 +665,17 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         }
     }
 
-    private static func formatTime(_ ms: Int) -> String {
-        guard ms > 0 else { return "" }
+    private static func formatGroupTime(_ ms: Int) -> String {
         let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
+        let cal = Calendar.current
         let f = DateFormatter()
-        f.dateFormat = "HH:mm"
+        if cal.isDateInToday(date) {
+            f.dateFormat = "HH:mm"
+        } else if cal.isDateInYesterday(date) {
+            f.dateFormat = "'昨天' HH:mm"
+        } else {
+            f.dateFormat = "M月d日 HH:mm"
+        }
         return f.string(from: date)
     }
 }
@@ -419,6 +692,8 @@ public final class ChatViewController: UIViewController {
     private let kit: Kit
 
     private var messages: [Message] = []
+    /// 正在下载中的视频消息进度（messageId -> 0...100）
+    private var videoDownloadProgress: [String: Int] = [:]
     private lazy var collectionView: UICollectionView = {
         let layout = UICollectionViewFlowLayout()
         layout.scrollDirection = .vertical
@@ -1018,9 +1293,44 @@ public final class ChatViewController: UIViewController {
         case .file:
             EMToast.show("文件：\(msg.attachment?.fileName ?? "附件")", in: view)
         case .video:
-            EMToast.show("视频：\(msg.attachment?.fileName ?? "视频")", in: view)
+            handleTapVideoMessage(msg)
         case .text:
             break
+        }
+    }
+
+    /// 处理点击视频气泡：本地已存在直接全屏播放；未下载则启动带实时进度的下载
+    private func handleTapVideoMessage(_ msg: Message) {
+        if let localPath = msg.attachment?.localPath, MessageCollectionViewCell.hasValidLocalFile(localPath) {
+            let playerVC = AVPlayerViewController()
+            playerVC.player = AVPlayer(url: URL(fileURLWithPath: localPath))
+            present(playerVC, animated: true) {
+                playerVC.player?.play()
+            }
+            return
+        }
+        // 已在下载中不重复触发
+        guard videoDownloadProgress[msg.messageId] == nil else { return }
+        let msgId = msg.messageId
+        videoDownloadProgress[msgId] = 0
+        collectionView.reloadData()
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await SdkBridge.shared.downloadAttachment(messageId: msgId) { [weak self] pct in
+                    guard let self else { return }
+                    self.videoDownloadProgress[msgId] = pct
+                    self.collectionView.reloadData()
+                }
+                self.videoDownloadProgress.removeValue(forKey: msgId)
+                self.collectionView.reloadData()
+                EMToast.show("视频已下载完成，点击播放", in: self.view)
+            } catch {
+                self.videoDownloadProgress.removeValue(forKey: msgId)
+                self.collectionView.reloadData()
+                EMToast.show("视频下载失败：\(error.localizedDescription)", in: self.view)
+            }
         }
     }
 
@@ -1086,7 +1396,20 @@ extension ChatViewController: UICollectionViewDataSource, UICollectionViewDelega
     public func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: MessageCollectionViewCell.reuseId, for: indexPath) as! MessageCollectionViewCell
         let msg = messages[indexPath.item]
-        cell.configure(with: msg, isGroup: conversationType == .group, kit: kit)
+        let showTimeHeader: Bool
+        if indexPath.item == 0 {
+            showTimeHeader = true
+        } else {
+            let prev = messages[indexPath.item - 1]
+            showTimeHeader = abs(msg.timestamp - prev.timestamp) >= 5 * 60 * 1000
+        }
+        cell.configure(
+            with: msg,
+            isGroup: conversationType == .group,
+            showTimeHeader: showTimeHeader,
+            downloadProgress: videoDownloadProgress[msg.messageId],
+            kit: kit
+        )
         cell.onTapBubble = { [weak self] in
             self?.handleTapMessage(msg)
         }

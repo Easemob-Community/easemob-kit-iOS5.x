@@ -2,6 +2,18 @@
 
 所有 `EMKit`（环信 UIKit 5.x iOS 端）的重要变更均记录在本文件中。
 
+## [0.2.1] - 2026-12-20
+
+- **修改人**：dujiepeng
+- **修改时间**：2026-12-20
+- **修改版本**：`0.2.1`
+- **修改内容**：
+  1. **微信风格视频三态气泡（`EMVideoBubbleView`）**：
+     - 发送视频自动抽取首帧封面（`AVAssetImageGenerator`）与真实时长（`AVURLAsset`）写入 `EMVideoMessageBody.thumbnailLocalPath` / `duration`；
+     - 气泡改为圆角封面缩略图 + 底部渐变 + 右下角格式化时长（`M:SS`）；
+     - 发送方显示中央播放按钮（点击拉起 `AVPlayerViewController` 全屏播放）；接收方未下载时显示中央下载按钮，点击后调用 `SdkBridge.downloadAttachment(messageId:onProgress:)` 实时展示环形下载进度条与百分比，下载完成后自动切换为播放按钮。
+  2. **居中时间分组条**：移除每条气泡底部重复时间戳，改为间隔超过 5 分钟显示一条居中时间标签（`HH:mm` / `昨天 HH:mm` / `M月d日 HH:mm`）。
+
 ## [0.2.0] - 2026-12-20
 
 - **修改人**：dujiepeng

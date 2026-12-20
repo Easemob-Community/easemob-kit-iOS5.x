@@ -155,6 +155,291 @@ extension ComposerPlusGridView: UIScrollViewDelegate {
     }
 }
 
+// MARK: - 微信风格文件附件卡片（文件名 + 大小 + 折角图标 + 下载进度）
+
+/// 微信风格文件气泡视图：纯白卡片，左侧文件名/大小/下载进度，右侧按扩展名着色的文档图标
+@MainActor
+final class EMFileBubbleView: UIView {
+    private let nameLabel = UILabel()
+    private let metaLabel = UILabel()
+    private let progressBar = UIProgressView(progressViewStyle: .default)
+    private let iconBox = UIView()
+    private let iconImage = UIImageView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .white
+        layer.cornerRadius = 12
+        layer.borderWidth = 0.8
+        layer.borderColor = UIColor(red: 228 / 255.0, green: 233 / 255.0, blue: 231 / 255.0, alpha: 1).cgColor
+        clipsToBounds = true
+
+        nameLabel.font = .systemFont(ofSize: 14.5, weight: .medium)
+        nameLabel.textColor = UIColor(red: 22 / 255.0, green: 32 / 255.0, blue: 30 / 255.0, alpha: 1)
+        nameLabel.numberOfLines = 2
+        nameLabel.lineBreakMode = .byTruncatingMiddle
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        metaLabel.font = .systemFont(ofSize: 11.5)
+        metaLabel.textColor = UIColor(red: 126 / 255.0, green: 140 / 255.0, blue: 136 / 255.0, alpha: 1)
+        metaLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        progressBar.trackTintColor = UIColor(red: 228 / 255.0, green: 233 / 255.0, blue: 231 / 255.0, alpha: 1)
+        progressBar.progressTintColor = UIColor(red: 14 / 255.0, green: 138 / 255.0, blue: 120 / 255.0, alpha: 1)
+        progressBar.isHidden = true
+        progressBar.translatesAutoresizingMaskIntoConstraints = false
+
+        iconBox.layer.cornerRadius = 8
+        iconBox.translatesAutoresizingMaskIntoConstraints = false
+
+        iconImage.tintColor = .white
+        iconImage.contentMode = .scaleAspectFit
+        iconImage.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(nameLabel)
+        addSubview(metaLabel)
+        addSubview(progressBar)
+        addSubview(iconBox)
+        iconBox.addSubview(iconImage)
+
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 236),
+
+            iconBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            iconBox.centerYAnchor.constraint(equalTo: centerYAnchor),
+            iconBox.widthAnchor.constraint(equalToConstant: 42),
+            iconBox.heightAnchor.constraint(equalToConstant: 48),
+
+            iconImage.centerXAnchor.constraint(equalTo: iconBox.centerXAnchor),
+            iconImage.centerYAnchor.constraint(equalTo: iconBox.centerYAnchor),
+            iconImage.widthAnchor.constraint(equalToConstant: 22),
+            iconImage.heightAnchor.constraint(equalToConstant: 22),
+
+            nameLabel.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            nameLabel.trailingAnchor.constraint(equalTo: iconBox.leadingAnchor, constant: -10),
+
+            metaLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 6),
+            metaLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+            metaLabel.trailingAnchor.constraint(equalTo: nameLabel.trailingAnchor),
+
+            progressBar.topAnchor.constraint(equalTo: metaLabel.bottomAnchor, constant: 6),
+            progressBar.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+            progressBar.trailingAnchor.constraint(equalTo: nameLabel.trailingAnchor),
+            progressBar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("不支持 Storyboard 初始化")
+    }
+
+    func configure(attachment: Attachment, isOutgoing: Bool, downloadProgress: Int?) {
+        let fileName = attachment.fileName ?? "未知文件"
+        nameLabel.text = fileName
+        let sizeText = Self.formatSize(attachment.sizeBytes ?? 0)
+        let hasLocal = MessageCollectionViewCell.hasValidLocalFile(attachment.localPath)
+
+        if let pct = downloadProgress {
+            metaLabel.text = "\(sizeText) · 下载中 \(pct)%"
+            progressBar.isHidden = false
+            progressBar.progress = Float(max(0, min(100, pct))) / 100.0
+        } else if isOutgoing || hasLocal {
+            metaLabel.text = "\(sizeText) · 已下载"
+            progressBar.isHidden = true
+        } else {
+            metaLabel.text = "\(sizeText) · 点击下载"
+            progressBar.isHidden = true
+        }
+
+        let ext = (fileName as NSString).pathExtension.lowercased()
+        switch ext {
+        case "mp3", "m4a", "wav", "aac":
+            iconBox.backgroundColor = UIColor(red: 92 / 255.0, green: 107 / 255.0, blue: 145 / 255.0, alpha: 1)
+            iconImage.image = UIImage(systemName: "waveform")
+        case "pdf":
+            iconBox.backgroundColor = UIColor(red: 214 / 255.0, green: 79 / 255.0, blue: 79 / 255.0, alpha: 1)
+            iconImage.image = UIImage(systemName: "doc.richtext.fill")
+        case "zip", "rar", "7z", "tar", "gz":
+            iconBox.backgroundColor = UIColor(red: 201 / 255.0, green: 122 / 255.0, blue: 22 / 255.0, alpha: 1)
+            iconImage.image = UIImage(systemName: "doc.zipper")
+        case "md", "txt", "json", "swift", "ts", "kt":
+            iconBox.backgroundColor = UIColor(red: 14 / 255.0, green: 138 / 255.0, blue: 120 / 255.0, alpha: 1)
+            iconImage.image = UIImage(systemName: "doc.text.fill")
+        default:
+            iconBox.backgroundColor = UIColor(red: 74 / 255.0, green: 91 / 255.0, blue: 181 / 255.0, alpha: 1)
+            iconImage.image = UIImage(systemName: "doc.fill")
+        }
+    }
+
+    private static func formatSize(_ bytes: Int) -> String {
+        if bytes >= 1024 * 1024 {
+            return String(format: "%.1f M", Double(bytes) / (1024.0 * 1024.0))
+        } else if bytes >= 1024 {
+            return String(format: "%.1f KB", Double(bytes) / 1024.0)
+        } else {
+            return "\(max(1, bytes)) B"
+        }
+    }
+}
+
+// MARK: - 微信风格语音消息气泡（弹性宽度 + 三道声波逐级律动动画）
+
+/// 绘制三道声波弧线的轻量自定义视图，支持 1→2→3 逐级律动播放动画
+@MainActor
+final class EMVoiceWaveView: UIView {
+    private var arcLayers: [CAShapeLayer] = []
+    private var animTimer: Timer?
+    private var step: Int = 3
+    private var isOutgoing: Bool = true
+    private var waveColor: UIColor = .white
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        for _ in 0..<3 {
+            let l = CAShapeLayer()
+            l.fillColor = UIColor.clear.cgColor
+            l.lineCap = .round
+            l.lineWidth = 1.8
+            layer.addSublayer(l)
+            arcLayers.append(l)
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("不支持 Storyboard 初始化")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        rebuildArcs()
+    }
+
+    func configure(isOutgoing: Bool, color: UIColor, playing: Bool) {
+        self.isOutgoing = isOutgoing
+        self.waveColor = color
+        rebuildArcs()
+        if playing {
+            startAnimating()
+        } else {
+            stopAnimating()
+        }
+    }
+
+    private func rebuildArcs() {
+        let h = bounds.height > 0 ? bounds.height : 18
+        let w = bounds.width > 0 ? bounds.width : 18
+        let center = CGPoint(x: isOutgoing ? w - 3 : 3, y: h / 2)
+        let radii: [CGFloat] = [3.2, 7.0, 10.8]
+        let startAngle: CGFloat = isOutgoing ? (.pi * 0.72) : (-.pi * 0.28)
+        let endAngle: CGFloat = isOutgoing ? (.pi * 1.28) : (.pi * 0.28)
+
+        for (idx, l) in arcLayers.enumerated() {
+            l.strokeColor = waveColor.cgColor
+            let path = UIBezierPath(arcCenter: center, radius: radii[idx], startAngle: startAngle, endAngle: endAngle, clockwise: true)
+            l.path = path.cgPath
+        }
+        updateVisibility()
+    }
+
+    private func updateVisibility() {
+        for (idx, l) in arcLayers.enumerated() {
+            l.opacity = idx < step ? 1.0 : 0.18
+        }
+    }
+
+    func startAnimating() {
+        guard animTimer == nil else { return }
+        step = 1
+        updateVisibility()
+        animTimer = Timer.scheduledTimer(withTimeInterval: 0.32, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.step = (self.step % 3) + 1
+                self.updateVisibility()
+            }
+        }
+    }
+
+    func stopAnimating() {
+        animTimer?.invalidate()
+        animTimer = nil
+        step = 3
+        updateVisibility()
+    }
+
+    deinit {
+        animTimer?.invalidate()
+    }
+}
+
+/// 微信风格语音条：宽度随秒数弹性伸展，播放时展示声波动画
+@MainActor
+final class EMVoiceBubbleView: UIView {
+    private let durationLabel = UILabel()
+    private let waveView = EMVoiceWaveView()
+    private let stack = UIStackView()
+    private var widthConstraint: NSLayoutConstraint!
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+
+        durationLabel.font = .monospacedDigitSystemFont(ofSize: 14, weight: .medium)
+        waveView.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            waveView.widthAnchor.constraint(equalToConstant: 18),
+            waveView.heightAnchor.constraint(equalToConstant: 18),
+        ])
+
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+
+        widthConstraint = widthAnchor.constraint(equalToConstant: 96)
+        NSLayoutConstraint.activate([
+            widthConstraint,
+            heightAnchor.constraint(equalToConstant: 40),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("不支持 Storyboard 初始化")
+    }
+
+    func configure(durationSec: Int, isOutgoing: Bool, textColor: UIColor, isPlaying: Bool, isDownloading: Bool) {
+        let sec = max(1, durationSec)
+        durationLabel.text = isDownloading ? "下载中..." : "\(sec)\""
+        durationLabel.textColor = textColor
+        waveView.configure(isOutgoing: isOutgoing, color: textColor, playing: isPlaying)
+
+        // 微信弹性宽度：基础 86pt，每秒增加 4pt，上限 206pt
+        let targetWidth = min(206, max(86, 82 + CGFloat(sec) * 4.5))
+        widthConstraint.constant = isDownloading ? 116 : targetWidth
+
+        stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        if isOutgoing {
+            // 发送方（右对齐）：[弹性空白][3"][声波]
+            stack.addArrangedSubview(spacer)
+            stack.addArrangedSubview(durationLabel)
+            stack.addArrangedSubview(waveView)
+        } else {
+            // 接收方（左对齐）：[声波][3"][弹性空白]
+            stack.addArrangedSubview(waveView)
+            stack.addArrangedSubview(durationLabel)
+            stack.addArrangedSubview(spacer)
+        }
+    }
+}
+
 // MARK: - 微信风格视频消息气泡（封面 + 时长 + 播放/下载/进度三态）
 
 /// 视频消息覆盖层状态
@@ -366,6 +651,8 @@ final class MessageCollectionViewCell: UICollectionViewCell {
     private let contentLabel = UILabel()
     private let thumbImageView = UIImageView()
     private let videoBubbleView = EMVideoBubbleView()
+    private let fileBubbleView = EMFileBubbleView()
+    private let voiceBubbleView = EMVoiceBubbleView()
     private let statusLabel = UILabel()
 
     private var outgoingConstraints: [NSLayoutConstraint] = []
@@ -373,6 +660,8 @@ final class MessageCollectionViewCell: UICollectionViewCell {
     private var imageHeightConstraint: NSLayoutConstraint!
     private var imageWidthConstraint: NSLayoutConstraint!
     private var videoConstraints: [NSLayoutConstraint] = []
+    private var fileConstraints: [NSLayoutConstraint] = []
+    private var voiceConstraints: [NSLayoutConstraint] = []
     private var customBubbleView: UIView?
     private var currentMsgId: String?
 
@@ -421,6 +710,12 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         videoBubbleView.isHidden = true
         videoBubbleView.translatesAutoresizingMaskIntoConstraints = false
 
+        fileBubbleView.isHidden = true
+        fileBubbleView.translatesAutoresizingMaskIntoConstraints = false
+
+        voiceBubbleView.isHidden = true
+        voiceBubbleView.translatesAutoresizingMaskIntoConstraints = false
+
         statusLabel.font = .systemFont(ofSize: 10.5)
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -432,15 +727,29 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         bubbleContainer.addSubview(contentLabel)
         bubbleContainer.addSubview(thumbImageView)
         bubbleContainer.addSubview(videoBubbleView)
+        bubbleContainer.addSubview(fileBubbleView)
+        bubbleContainer.addSubview(voiceBubbleView)
 
         timeHeaderHeightConstraint = timeHeaderLabel.heightAnchor.constraint(equalToConstant: 0)
-        imageWidthConstraint = thumbImageView.widthAnchor.constraint(equalToConstant: 180)
-        imageHeightConstraint = thumbImageView.heightAnchor.constraint(equalToConstant: 140)
+        imageWidthConstraint = thumbImageView.widthAnchor.constraint(equalToConstant: 186)
+        imageHeightConstraint = thumbImageView.heightAnchor.constraint(equalToConstant: 146)
         videoConstraints = [
             videoBubbleView.topAnchor.constraint(equalTo: bubbleContainer.topAnchor),
             videoBubbleView.bottomAnchor.constraint(equalTo: bubbleContainer.bottomAnchor),
             videoBubbleView.leadingAnchor.constraint(equalTo: bubbleContainer.leadingAnchor),
             videoBubbleView.trailingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor),
+        ]
+        fileConstraints = [
+            fileBubbleView.topAnchor.constraint(equalTo: bubbleContainer.topAnchor),
+            fileBubbleView.bottomAnchor.constraint(equalTo: bubbleContainer.bottomAnchor),
+            fileBubbleView.leadingAnchor.constraint(equalTo: bubbleContainer.leadingAnchor),
+            fileBubbleView.trailingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor),
+        ]
+        voiceConstraints = [
+            voiceBubbleView.topAnchor.constraint(equalTo: bubbleContainer.topAnchor),
+            voiceBubbleView.bottomAnchor.constraint(equalTo: bubbleContainer.bottomAnchor),
+            voiceBubbleView.leadingAnchor.constraint(equalTo: bubbleContainer.leadingAnchor),
+            voiceBubbleView.trailingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor),
         ]
 
         // 通用约束
@@ -466,10 +775,10 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             contentLabel.leadingAnchor.constraint(equalTo: bubbleContainer.leadingAnchor, constant: 12),
             contentLabel.trailingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor, constant: -12),
 
-            thumbImageView.topAnchor.constraint(equalTo: bubbleContainer.topAnchor, constant: 4),
-            thumbImageView.bottomAnchor.constraint(equalTo: bubbleContainer.bottomAnchor, constant: -4),
-            thumbImageView.leadingAnchor.constraint(equalTo: bubbleContainer.leadingAnchor, constant: 4),
-            thumbImageView.trailingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor, constant: -4),
+            thumbImageView.topAnchor.constraint(equalTo: bubbleContainer.topAnchor),
+            thumbImageView.bottomAnchor.constraint(equalTo: bubbleContainer.bottomAnchor),
+            thumbImageView.leadingAnchor.constraint(equalTo: bubbleContainer.leadingAnchor),
+            thumbImageView.trailingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor),
 
             statusLabel.topAnchor.constraint(equalTo: bubbleContainer.bottomAnchor, constant: 2),
             statusLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
@@ -507,6 +816,7 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         isGroup: Bool,
         showTimeHeader: Bool,
         downloadProgress: Int?,
+        isPlayingVoice: Bool,
         kit: Kit
     ) {
         currentMsgId = message.messageId
@@ -559,6 +869,10 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         imageHeightConstraint.isActive = false
         videoBubbleView.isHidden = true
         NSLayoutConstraint.deactivate(videoConstraints)
+        fileBubbleView.isHidden = true
+        NSLayoutConstraint.deactivate(fileConstraints)
+        voiceBubbleView.isHidden = true
+        NSLayoutConstraint.deactivate(voiceConstraints)
 
         if let customView = kit.renderCustomMessageBubble(message) {
             bubbleContainer.backgroundColor = .clear
@@ -591,7 +905,33 @@ final class MessageCollectionViewCell: UICollectionViewCell {
                 state = .needDownload
             }
             videoBubbleView.configure(attachment: att, state: state, cacheKey: message.messageId)
+        } else if message.type == .file, let att = message.attachment {
+            // 微信风格文件卡片：白底卡片 + 文件名/大小/下载进度 + 右侧着色文档图标
+            bubbleContainer.backgroundColor = .clear
+            bubbleContainer.layer.borderWidth = 0
+            contentLabel.isHidden = true
+            fileBubbleView.isHidden = false
+            NSLayoutConstraint.activate(fileConstraints)
+            fileBubbleView.configure(attachment: att, isOutgoing: isOutgoing, downloadProgress: downloadProgress)
+        } else if message.type == .voice, let att = message.attachment {
+            // 微信风格语音条：弹性宽度 + 播放时三道声波逐级律动动画
+            contentLabel.isHidden = true
+            voiceBubbleView.isHidden = false
+            NSLayoutConstraint.activate(voiceConstraints)
+            let sec = max(1, (att.durationMs ?? 1000) / 1000)
+            let txtColor = isOutgoing ? theme.outgoingTextColor : theme.incomingTextColor
+            voiceBubbleView.configure(
+                durationSec: sec,
+                isOutgoing: isOutgoing,
+                textColor: txtColor,
+                isPlaying: isPlayingVoice,
+                isDownloading: downloadProgress != nil
+            )
         } else if message.type == .image, let att = message.attachment {
+            // 微信风格纯净圆角图片气泡（无外层绿框/白框）
+            bubbleContainer.backgroundColor = .clear
+            bubbleContainer.layer.borderWidth = 0
+            thumbImageView.layer.cornerRadius = 12
             contentLabel.isHidden = true
             thumbImageView.isHidden = false
             imageWidthConstraint.isActive = true
@@ -669,10 +1009,13 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         let date = Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
         let cal = Calendar.current
         let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
         if cal.isDateInToday(date) {
             f.dateFormat = "HH:mm"
         } else if cal.isDateInYesterday(date) {
             f.dateFormat = "'昨天' HH:mm"
+        } else if let days = cal.dateComponents([.day], from: date, to: Date()).day, days < 7 {
+            f.dateFormat = "EEEE HH:mm"
         } else {
             f.dateFormat = "M月d日 HH:mm"
         }
@@ -692,8 +1035,10 @@ public final class ChatViewController: UIViewController {
     private let kit: Kit
 
     private var messages: [Message] = []
-    /// 正在下载中的视频消息进度（messageId -> 0...100）
-    private var videoDownloadProgress: [String: Int] = [:]
+    /// 正在下载中的附件进度（视频/文件/语音，messageId -> 0...100）
+    private var attachmentDownloadProgress: [String: Int] = [:]
+    /// 当前正在播放的语音消息 ID（用于驱动三道声波律动动画）
+    private var playingVoiceMessageId: String?
     private lazy var collectionView: UICollectionView = {
         let layout = UICollectionViewFlowLayout()
         layout.scrollDirection = .vertical
@@ -1267,13 +1612,7 @@ public final class ChatViewController: UIViewController {
             viewer.modalPresentationStyle = UIModalPresentationStyle.fullScreen
             present(viewer, animated: true)
         case .voice:
-            if let path = msg.attachment?.localPath, FileManager.default.fileExists(atPath: path) {
-                audioPlayer = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path))
-                audioPlayer?.play()
-                EMToast.show("正在播放语音...", in: view)
-            } else {
-                EMToast.show("语音消息（\(max(1, (msg.attachment?.durationMs ?? 1000) / 1000))″）", in: view)
-            }
+            handleTapVoiceMessage(msg)
         case .location:
             if let loc = msg.location {
                 Task { [weak self] in
@@ -1291,11 +1630,101 @@ public final class ChatViewController: UIViewController {
                 navigationController?.pushViewController(vc, animated: true)
             }
         case .file:
-            EMToast.show("文件：\(msg.attachment?.fileName ?? "附件")", in: view)
+            handleTapFileMessage(msg)
         case .video:
             handleTapVideoMessage(msg)
         case .text:
             break
+        }
+    }
+
+    /// 处理点击语音气泡：再次点击停止；未下载则自动下载；播放期间触发声波动画并在播完后自动停止
+    private func handleTapVoiceMessage(_ msg: Message) {
+        if playingVoiceMessageId == msg.messageId {
+            audioPlayer?.stop()
+            audioPlayer = nil
+            playingVoiceMessageId = nil
+            collectionView.reloadData()
+            return
+        }
+        if let path = msg.attachment?.localPath, MessageCollectionViewCell.hasValidLocalFile(path) {
+            playVoiceFile(at: path, messageId: msg.messageId)
+            return
+        }
+        guard attachmentDownloadProgress[msg.messageId] == nil else { return }
+        let msgId = msg.messageId
+        attachmentDownloadProgress[msgId] = 0
+        collectionView.reloadData()
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let localPath = try await SdkBridge.shared.downloadAttachment(messageId: msgId) { [weak self] pct in
+                    self?.attachmentDownloadProgress[msgId] = pct
+                }
+                self.attachmentDownloadProgress.removeValue(forKey: msgId)
+                if !localPath.isEmpty {
+                    self.playVoiceFile(at: localPath, messageId: msgId)
+                } else {
+                    self.collectionView.reloadData()
+                }
+            } catch {
+                self.attachmentDownloadProgress.removeValue(forKey: msgId)
+                self.collectionView.reloadData()
+                EMToast.show("语音下载失败：\(error.localizedDescription)", in: self.view)
+            }
+        }
+    }
+
+    private func playVoiceFile(at path: String, messageId: String) {
+        audioPlayer?.stop()
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+            try AVAudioSession.sharedInstance().setActive(true)
+            let player = try AVAudioPlayer(contentsOf: URL(fileURLWithPath: path))
+            player.delegate = self
+            player.play()
+            audioPlayer = player
+            playingVoiceMessageId = messageId
+            collectionView.reloadData()
+        } catch {
+            playingVoiceMessageId = nil
+            collectionView.reloadData()
+            EMToast.show("语音播放失败", in: view)
+        }
+    }
+
+    /// 处理点击文件卡片：已下载则提示/打开；未下载则实时显示下载进度条
+    private func handleTapFileMessage(_ msg: Message) {
+        if let localPath = msg.attachment?.localPath, MessageCollectionViewCell.hasValidLocalFile(localPath) {
+            let docController = UIDocumentInteractionController(url: URL(fileURLWithPath: localPath))
+            docController.delegate = self
+            if !docController.presentPreview(animated: true) {
+                EMToast.show("文件已就绪：\(msg.attachment?.fileName ?? "附件")", in: view)
+            }
+            return
+        }
+        guard attachmentDownloadProgress[msg.messageId] == nil else { return }
+        let msgId = msg.messageId
+        attachmentDownloadProgress[msgId] = 0
+        collectionView.reloadData()
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await SdkBridge.shared.downloadAttachment(messageId: msgId) { [weak self] pct in
+                    guard let self else { return }
+                    self.attachmentDownloadProgress[msgId] = pct
+                    self.collectionView.reloadData()
+                }
+                self.attachmentDownloadProgress.removeValue(forKey: msgId)
+                self.collectionView.reloadData()
+                EMToast.show("文件已下载完成", in: self.view)
+            } catch {
+                self.attachmentDownloadProgress.removeValue(forKey: msgId)
+                self.collectionView.reloadData()
+                EMToast.show("文件下载失败：\(error.localizedDescription)", in: self.view)
+            }
         }
     }
 
@@ -1310,9 +1739,9 @@ public final class ChatViewController: UIViewController {
             return
         }
         // 已在下载中不重复触发
-        guard videoDownloadProgress[msg.messageId] == nil else { return }
+        guard attachmentDownloadProgress[msg.messageId] == nil else { return }
         let msgId = msg.messageId
-        videoDownloadProgress[msgId] = 0
+        attachmentDownloadProgress[msgId] = 0
         collectionView.reloadData()
 
         Task { [weak self] in
@@ -1320,14 +1749,14 @@ public final class ChatViewController: UIViewController {
             do {
                 _ = try await SdkBridge.shared.downloadAttachment(messageId: msgId) { [weak self] pct in
                     guard let self else { return }
-                    self.videoDownloadProgress[msgId] = pct
+                    self.attachmentDownloadProgress[msgId] = pct
                     self.collectionView.reloadData()
                 }
-                self.videoDownloadProgress.removeValue(forKey: msgId)
+                self.attachmentDownloadProgress.removeValue(forKey: msgId)
                 self.collectionView.reloadData()
                 EMToast.show("视频已下载完成，点击播放", in: self.view)
             } catch {
-                self.videoDownloadProgress.removeValue(forKey: msgId)
+                self.attachmentDownloadProgress.removeValue(forKey: msgId)
                 self.collectionView.reloadData()
                 EMToast.show("视频下载失败：\(error.localizedDescription)", in: self.view)
             }
@@ -1377,12 +1806,23 @@ public final class ChatViewController: UIViewController {
     }
 }
 
-// MARK: - UITextFieldDelegate
+// MARK: - UITextFieldDelegate / AVAudioPlayerDelegate / UIDocumentInteractionControllerDelegate
 
-extension ChatViewController: UITextFieldDelegate {
+extension ChatViewController: UITextFieldDelegate, AVAudioPlayerDelegate, UIDocumentInteractionControllerDelegate {
     public func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         didTapSend()
         return false
+    }
+
+    public nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor [weak self] in
+            self?.playingVoiceMessageId = nil
+            self?.collectionView.reloadData()
+        }
+    }
+
+    public func documentInteractionControllerViewControllerForPreview(_ controller: UIDocumentInteractionController) -> UIViewController {
+        self
     }
 }
 
@@ -1407,7 +1847,8 @@ extension ChatViewController: UICollectionViewDataSource, UICollectionViewDelega
             with: msg,
             isGroup: conversationType == .group,
             showTimeHeader: showTimeHeader,
-            downloadProgress: videoDownloadProgress[msg.messageId],
+            downloadProgress: attachmentDownloadProgress[msg.messageId],
+            isPlayingVoice: playingVoiceMessageId == msg.messageId,
             kit: kit
         )
         cell.onTapBubble = { [weak self] in

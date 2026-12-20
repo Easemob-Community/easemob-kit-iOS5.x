@@ -134,21 +134,165 @@ private final class ContactEntryCell: UITableViewCell {
     }
 }
 
+// MARK: - 右侧自定义竖排字母索引条
+
+/// 通讯录右侧竖排 `A–Z #` 字母索引条：
+/// 支持点击与 `UIPanGestureRecognizer` 连续上下滑动定位，当前命中字母以翡翠绿圆底白字高亮。
+@MainActor
+private final class ContactSectionIndexBar: UIView {
+    private let theme: EMKitTheme
+    private let letters = ContactIndexHelper.allLetters
+    private let stackView = UIStackView()
+    private var itemLabels: [UILabel] = []
+    private var availableLetters: Set<String> = []
+    private var activeLetter: String?
+    private var lastPanLetter: String?
+    private let feedbackGenerator = UISelectionFeedbackGenerator()
+
+    /// 选中字母回调（letter: 命中的字母，isFromPan: 是否处于连续滑动状态）
+    var onSelectLetter: ((String, Bool) -> Void)?
+    /// 手势结束回调（用于平滑隐藏居中放大字母气泡）
+    var onEndInteraction: (() -> Void)?
+
+    init(theme: EMKitTheme) {
+        self.theme = theme
+        super.init(frame: .zero)
+        backgroundColor = .clear
+        isUserInteractionEnabled = true
+        accessibilityIdentifier = "contact_section_index_bar"
+
+        stackView.axis = .vertical
+        stackView.alignment = .center
+        stackView.distribution = .fillEqually
+        stackView.spacing = 1
+        stackView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stackView)
+
+        NSLayoutConstraint.activate([
+            stackView.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            stackView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            stackView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stackView.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+
+        for letter in letters {
+            let lbl = UILabel()
+            lbl.text = letter
+            lbl.font = .systemFont(ofSize: 10.5, weight: .semibold)
+            lbl.textAlignment = .center
+            lbl.textColor = theme.mutedColor
+            lbl.layer.cornerRadius = 8
+            lbl.layer.masksToBounds = true
+            lbl.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                lbl.widthAnchor.constraint(equalToConstant: 16),
+                lbl.heightAnchor.constraint(equalToConstant: 16),
+            ])
+            itemLabels.append(lbl)
+            stackView.addArrangedSubview(lbl)
+        }
+
+        // 支持单击与连续上下拖拽滑动
+        let tapGesture = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        addGestureRecognizer(tapGesture)
+
+        let panGesture = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        addGestureRecognizer(panGesture)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("不支持 Storyboard 初始化")
+    }
+
+    /// 更新当前通讯录实际包含联系人的字母集合
+    func updateAvailableLetters(_ available: Set<String>) {
+        availableLetters = available
+        refreshAppearance()
+    }
+
+    /// 更新当前高亮字母（翡翠绿圆底白字）
+    func updateActiveLetter(_ letter: String?) {
+        guard activeLetter != letter else { return }
+        activeLetter = letter
+        refreshAppearance()
+    }
+
+    private func refreshAppearance() {
+        for (idx, lbl) in itemLabels.enumerated() {
+            let letter = letters[idx]
+            if letter == activeLetter {
+                lbl.backgroundColor = theme.primaryColor
+                lbl.textColor = .white
+            } else {
+                lbl.backgroundColor = .clear
+                // 有联系人的字母更清晰，无联系人的字母淡显
+                lbl.textColor = availableLetters.contains(letter)
+                    ? theme.incomingTextColor.withAlphaComponent(0.72)
+                    : theme.mutedColor.withAlphaComponent(0.45)
+            }
+        }
+    }
+
+    /// 根据纵向坐标计算当前命中的索引字母
+    private func letter(at point: CGPoint) -> String? {
+        guard stackView.bounds.height > 0 else { return nil }
+        let localY = point.y - stackView.frame.minY
+        let clampedY = max(0, min(localY, stackView.bounds.height - 0.01))
+        let itemHeight = stackView.bounds.height / CGFloat(letters.count)
+        let index = min(max(Int(clampedY / itemHeight), 0), letters.count - 1)
+        return letters[index]
+    }
+
+    @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+        guard let letter = letter(at: gesture.location(in: self)) else { return }
+        feedbackGenerator.selectionChanged()
+        updateActiveLetter(letter)
+        onSelectLetter?(letter, false)
+        onEndInteraction?()
+    }
+
+    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+        switch gesture.state {
+        case .began, .changed:
+            if gesture.state == .began {
+                feedbackGenerator.prepare()
+            }
+            guard let letter = letter(at: gesture.location(in: self)) else { return }
+            if letter != lastPanLetter {
+                lastPanLetter = letter
+                feedbackGenerator.selectionChanged()
+                updateActiveLetter(letter)
+                onSelectLetter?(letter, true)
+            }
+        case .ended, .cancelled, .failed:
+            lastPanLetter = nil
+            onEndInteraction?()
+        default:
+            break
+        }
+    }
+}
+
 // MARK: - 通讯录页面
 
-/// 一期通讯录页面（对应 PageIds.contactList，严格对齐设计稿 06）
+/// 一期通讯录页面（对应 PageIds.contactList，支持中文拼音 A–Z / # 分组、右侧字母索引条与居中放大气泡）
 @MainActor
 public final class ContactListViewController: UIViewController {
 
     private let kit: Kit
     private lazy var searchBarView = EMSearchBarView(placeholder: "搜索联系人", theme: kit.theme)
-    private let tableView = UITableView(frame: .zero, style: .insetGrouped)
+    private let tableView = UITableView(frame: .zero, style: .plain)
     private let refreshControl = UIRefreshControl()
+    private lazy var indexBar = ContactSectionIndexBar(theme: kit.theme)
+    private let indexBubbleLabel = UILabel()
 
     private var allContacts: [User] = []
     private var filteredContacts: [User] = []
+    private var sections: [ContactIndexSection] = []
     private var searchKeyword: String = ""
     private var pendingRequestCount: Int = 0
+    private var isDraggingIndexBar: Bool = false
+    private var hideBubbleWorkItem: DispatchWorkItem?
 
     public init(kit: Kit = .shared) {
         self.kit = kit
@@ -187,19 +331,47 @@ public final class ContactListViewController: UIViewController {
 
         tableView.backgroundColor = kit.theme.backgroundColor
         tableView.separatorColor = kit.theme.lineColor
+        tableView.separatorInset = UIEdgeInsets(top: 0, left: 68, bottom: 0, right: 24)
         tableView.keyboardDismissMode = .onDrag
         tableView.register(ContactRowCell.self, forCellReuseIdentifier: ContactRowCell.reuseId)
         tableView.dataSource = self
         tableView.delegate = self
         tableView.rowHeight = 60
+        tableView.tableFooterView = UIView()
+        if #available(iOS 15.0, *) {
+            tableView.sectionHeaderTopPadding = 0
+        }
         tableView.translatesAutoresizingMaskIntoConstraints = false
 
         refreshControl.tintColor = kit.theme.primaryColor
         refreshControl.addTarget(self, action: #selector(handleRefresh), for: .valueChanged)
         tableView.refreshControl = refreshControl
 
+        // 右侧竖排 A–Z # 字母索引条
+        indexBar.translatesAutoresizingMaskIntoConstraints = false
+        indexBar.onSelectLetter = { [weak self] letter, isFromPan in
+            self?.handleIndexLetterSelected(letter, isFromPan: isFromPan)
+        }
+        indexBar.onEndInteraction = { [weak self] in
+            self?.scheduleHideIndexBubble()
+        }
+
+        // 屏幕中央半透明大号字母提示气泡
+        indexBubbleLabel.font = .systemFont(ofSize: 30, weight: .bold)
+        indexBubbleLabel.textColor = .white
+        indexBubbleLabel.textAlignment = .center
+        indexBubbleLabel.backgroundColor = UIColor(red: 22 / 255.0, green: 32 / 255.0, blue: 30 / 255.0, alpha: 0.78)
+        indexBubbleLabel.layer.cornerRadius = 32
+        indexBubbleLabel.layer.masksToBounds = true
+        indexBubbleLabel.alpha = 0
+        indexBubbleLabel.isUserInteractionEnabled = false
+        indexBubbleLabel.accessibilityIdentifier = "contact_index_bubble"
+        indexBubbleLabel.translatesAutoresizingMaskIntoConstraints = false
+
         view.addSubview(searchBarView)
         view.addSubview(tableView)
+        view.addSubview(indexBar)
+        view.addSubview(indexBubbleLabel)
 
         NSLayoutConstraint.activate([
             searchBarView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
@@ -210,6 +382,15 @@ public final class ContactListViewController: UIViewController {
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+
+            indexBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -2),
+            indexBar.centerYAnchor.constraint(equalTo: tableView.centerYAnchor),
+            indexBar.widthAnchor.constraint(equalToConstant: 22),
+
+            indexBubbleLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            indexBubbleLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            indexBubbleLabel.widthAnchor.constraint(equalToConstant: 64),
+            indexBubbleLabel.heightAnchor.constraint(equalToConstant: 64),
         ])
 
         SdkBridge.shared.subscribeContacts { [weak self] list in
@@ -243,6 +424,7 @@ public final class ContactListViewController: UIViewController {
         }
     }
 
+    /// 过滤搜索关键字，并对好友列表执行中文拼音 A–Z / # 分组排序
     private func applyFilter() {
         if searchKeyword.isEmpty {
             filteredContacts = allContacts
@@ -252,7 +434,56 @@ public final class ContactListViewController: UIViewController {
                 $0.userId.lowercased().contains(kw) || ($0.nickname ?? "").lowercased().contains(kw)
             }
         }
+        sections = ContactIndexHelper.groupAndSort(filteredContacts)
+        let available = Set(sections.map(\.letter))
+        indexBar.updateAvailableLetters(available)
+        indexBar.isHidden = sections.isEmpty
+        if let firstLetter = sections.first?.letter {
+            indexBar.updateActiveLetter(firstLetter)
+        } else {
+            indexBar.updateActiveLetter(nil)
+        }
         tableView.reloadData()
+    }
+
+    /// 处理索引条点击或连续滑动命中字母：弹出居中大号气泡并定位到目标分组
+    private func handleIndexLetterSelected(_ letter: String, isFromPan: Bool) {
+        isDraggingIndexBar = isFromPan
+        showIndexBubble(letter: letter)
+
+        if let secIdx = sections.firstIndex(where: { $0.letter == letter }) {
+            let tableSection = secIdx + 1
+            if tableView.numberOfSections > tableSection,
+               tableView.numberOfRows(inSection: tableSection) > 0 {
+                tableView.scrollToRow(at: IndexPath(row: 0, section: tableSection), at: .top, animated: false)
+            }
+        }
+    }
+
+    /// 展示屏幕中央放大字母气泡
+    private func showIndexBubble(letter: String) {
+        hideBubbleWorkItem?.cancel()
+        hideBubbleWorkItem = nil
+        indexBubbleLabel.text = letter
+        if indexBubbleLabel.alpha < 1 {
+            UIView.animate(withDuration: 0.12) {
+                self.indexBubbleLabel.alpha = 1
+            }
+        }
+    }
+
+    /// 松手后延迟平滑隐藏居中放大字母气泡
+    private func scheduleHideIndexBubble() {
+        isDraggingIndexBar = false
+        hideBubbleWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            UIView.animate(withDuration: 0.22) {
+                self.indexBubbleLabel.alpha = 0
+            }
+        }
+        hideBubbleWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: workItem)
     }
 
     @objc private func didTapAddContact() {
@@ -263,14 +494,51 @@ public final class ContactListViewController: UIViewController {
 }
 
 extension ContactListViewController: UITableViewDataSource, UITableViewDelegate {
-    public func numberOfSections(in tableView: UITableView) -> Int { 2 }
-
-    public func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        section == 0 ? 2 : filteredContacts.count
+    public func numberOfSections(in tableView: UITableView) -> Int {
+        // Section 0 为「新的朋友 / 我的群聊」固定入口区，其余为 A–Z / # 联系人分区
+        1 + sections.count
     }
 
-    public func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        section == 0 ? nil : "好友（\(filteredContacts.count)）"
+    public func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        if section == 0 {
+            return 2
+        }
+        return sections[section - 1].users.count
+    }
+
+    public func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
+        section == 0 ? 0 : 26
+    }
+
+    public func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
+        guard section > 0 else { return nil }
+        let header = UIView()
+        header.backgroundColor = kit.theme.backgroundColor
+
+        let label = UILabel()
+        label.text = sections[section - 1].letter
+        label.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        label.textColor = kit.theme.mutedColor
+        label.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(label)
+
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 16),
+            label.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+        ])
+        return header
+    }
+
+    public func tableView(_ tableView: UITableView, heightForFooterInSection section: Int) -> CGFloat {
+        // 固定入口区与首个字母分区之间保留 8pt 浅灰间隔
+        (section == 0 && !sections.isEmpty) ? 8 : 0
+    }
+
+    public func tableView(_ tableView: UITableView, viewForFooterInSection section: Int) -> UIView? {
+        guard section == 0, !sections.isEmpty else { return nil }
+        let footer = UIView()
+        footer.backgroundColor = kit.theme.backgroundColor
+        return footer
     }
 
     public func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -296,15 +564,15 @@ extension ContactListViewController: UITableViewDataSource, UITableViewDelegate 
             return cell
         } else {
             let cell = tableView.dequeueReusableCell(withIdentifier: ContactRowCell.reuseId, for: indexPath) as! ContactRowCell
-            let user = filteredContacts[indexPath.row]
+            let user = sections[indexPath.section - 1].users[indexPath.row]
             cell.configure(
-                title: user.nickname ?? user.userId,
+                title: ContactIndexHelper.displayName(for: user),
                 subtitle: "ID: \(user.userId)",
                 avatarUrl: user.avatarUrl,
                 seed: user.userId,
                 theme: kit.theme
             )
-            cell.accessoryType = .disclosureIndicator
+            cell.accessoryType = .none
             return cell
         }
     }
@@ -322,10 +590,21 @@ extension ContactListViewController: UITableViewDataSource, UITableViewDelegate 
                 navigationController?.pushViewController(vc, animated: true)
             }
         } else {
-            let user = filteredContacts[indexPath.row]
+            let user = sections[indexPath.section - 1].users[indexPath.row]
             let vc = UserProfilePageViewController(user: user, kit: kit)
             vc.hidesBottomBarWhenPushed = true
             navigationController?.pushViewController(vc, animated: true)
+        }
+    }
+
+    public func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        // 手动滚动列表时同步高亮右侧索引条对应的首可见分区字母
+        guard !isDraggingIndexBar, !sections.isEmpty else { return }
+        if let firstContactIndex = tableView.indexPathsForVisibleRows?.first(where: { $0.section > 0 }) {
+            let secIdx = firstContactIndex.section - 1
+            if secIdx >= 0, secIdx < sections.count {
+                indexBar.updateActiveLetter(sections[secIdx].letter)
+            }
         }
     }
 }

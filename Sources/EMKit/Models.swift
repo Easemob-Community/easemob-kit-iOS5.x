@@ -4,8 +4,8 @@ import UIKit
 
 /// EMKit 版本号常量
 public enum EMKitVersion {
-    /// 当前语义化版本（0.2.3：输入栏统一图标与多行底对齐、全附件上传/下载双进度、文件区分已上传/已下载）
-    public static let current = "0.2.3"
+    /// 当前语义化版本（0.2.4：通讯录中文拼音 A–Z/# 分组与右侧索引条、群详情页对齐 Flutter 三段卡片）
+    public static let current = "0.2.4"
 }
 
 // MARK: - Catalog 模型便利扩展

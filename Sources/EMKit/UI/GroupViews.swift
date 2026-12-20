@@ -293,20 +293,37 @@ extension GroupListViewController: UITableViewDataSource, UITableViewDelegate {
 
 // MARK: - 群详情页面
 
-/// 一期群详情页面（对应 PageIds.groupDetail，对齐设计稿 07，危险操作带二次确认）
+/// 一期群详情页面（对应 PageIds.groupDetail，对齐 Flutter 三段圆角卡片样式）
+/// - 顶部卡片：群头像 + 群名称 + 群 ID（及可选群简介）
+/// - 中间卡片：「群成员（人数 + 右箭头）」与「群话题（触发后续期 featureUnavailable 事件）」
+/// - 底部卡片：红色「退出群聊 / 解散群聊」按钮（按群主身份自动切换，带二次确认）
 @MainActor
 public final class GroupInfoDetailViewController: UIViewController {
 
     private let groupId: String
     private let kit: Kit
-    private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     private var group: Group?
+
+    private let scrollView = UIScrollView()
+    private let contentStack = UIStackView()
+
+    // 顶部群基础信息卡片控件
+    private let groupAvatarView = EMAvatarView()
+    private let groupNameLabel = UILabel()
+    private let groupIdLabel = UILabel()
+    private let groupDescLabel = UILabel()
+
+    // 中间功能入口卡片控件
+    private let memberCountLabel = UILabel()
+
+    // 底部危险操作按钮
+    private let dangerButton = UIButton(type: .system)
 
     public init(groupId: String, kit: Kit = .shared) {
         self.groupId = groupId
         self.kit = kit
         super.init(nibName: nil, bundle: nil)
-        self.title = "群聊资料"
+        self.title = "群详情"
     }
 
     required init?(coder: NSCoder) {
@@ -316,99 +333,305 @@ public final class GroupInfoDetailViewController: UIViewController {
     public override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = kit.theme.backgroundColor
+        if let nav = navigationController {
+            kit.theme.applyNavigationBarAppearance(to: nav)
+        }
 
-        tableView.backgroundColor = kit.theme.backgroundColor
-        tableView.separatorColor = kit.theme.lineColor
-        tableView.dataSource = self
-        tableView.delegate = self
-        tableView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(tableView)
-        NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: view.topAnchor),
-            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        ])
+        setupUI()
+        // 先用内存缓存占位渲染，再异步拉取最新群详情
+        group = SdkBridge.shared.groups.first(where: { $0.groupId == groupId })
+        applyGroupData()
 
         Task { [weak self] in
             guard let self else { return }
             let ctx = self.kit.makeInternalCtx(flowName: PageIds.groupDetail, groupId: self.groupId)
             if let out = try? await self.kit.run(Ops.groupFetchInfo, GroupFetchInfoInput(groupId: self.groupId), ctx: ctx) {
                 self.group = out.group
-                self.tableView.reloadData()
+                self.applyGroupData()
             }
         }
     }
-}
 
-extension GroupInfoDetailViewController: UITableViewDataSource, UITableViewDelegate {
-    public func numberOfSections(in tableView: UITableView) -> Int { 2 }
+    private func setupUI() {
+        scrollView.alwaysBounceVertical = true
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scrollView)
 
-    public func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        section == 0 ? 4 : 2
+        contentStack.axis = .vertical
+        contentStack.spacing = 14
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(contentStack)
+
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+
+            contentStack.topAnchor.constraint(equalTo: scrollView.topAnchor, constant: 16),
+            contentStack.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: -24),
+            contentStack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 16),
+            contentStack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -16),
+        ])
+
+        // 1. 顶部圆角白卡片：群头像 + 群名称 + 群 ID
+        let headerCard = makeCardView(cornerRadius: 14)
+
+        groupAvatarView.translatesAutoresizingMaskIntoConstraints = false
+        groupNameLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        groupNameLabel.textColor = kit.theme.incomingTextColor
+        groupNameLabel.numberOfLines = 1
+
+        groupIdLabel.font = .systemFont(ofSize: 12)
+        groupIdLabel.textColor = kit.theme.mutedColor
+        groupIdLabel.numberOfLines = 1
+
+        groupDescLabel.font = .systemFont(ofSize: 13)
+        groupDescLabel.textColor = kit.theme.mutedColor
+        groupDescLabel.numberOfLines = 2
+        groupDescLabel.isHidden = true
+
+        let infoStack = UIStackView(arrangedSubviews: [groupNameLabel, groupIdLabel, groupDescLabel])
+        infoStack.axis = .vertical
+        infoStack.spacing = 4
+        infoStack.translatesAutoresizingMaskIntoConstraints = false
+
+        headerCard.addSubview(groupAvatarView)
+        headerCard.addSubview(infoStack)
+
+        NSLayoutConstraint.activate([
+            groupAvatarView.leadingAnchor.constraint(equalTo: headerCard.leadingAnchor, constant: 16),
+            groupAvatarView.centerYAnchor.constraint(equalTo: headerCard.centerYAnchor),
+            groupAvatarView.topAnchor.constraint(greaterThanOrEqualTo: headerCard.topAnchor, constant: 16),
+            groupAvatarView.bottomAnchor.constraint(lessThanOrEqualTo: headerCard.bottomAnchor, constant: -16),
+            groupAvatarView.widthAnchor.constraint(equalToConstant: 52),
+            groupAvatarView.heightAnchor.constraint(equalToConstant: 52),
+
+            infoStack.leadingAnchor.constraint(equalTo: groupAvatarView.trailingAnchor, constant: 14),
+            infoStack.trailingAnchor.constraint(equalTo: headerCard.trailingAnchor, constant: -16),
+            infoStack.topAnchor.constraint(equalTo: headerCard.topAnchor, constant: 16),
+            infoStack.bottomAnchor.constraint(equalTo: headerCard.bottomAnchor, constant: -16),
+        ])
+
+        // 2. 中间圆角白卡片：群成员 + 群话题
+        let actionsCard = makeCardView(cornerRadius: 14)
+        let actionsStack = UIStackView()
+        actionsStack.axis = .vertical
+        actionsStack.spacing = 0
+        actionsStack.translatesAutoresizingMaskIntoConstraints = false
+        actionsCard.addSubview(actionsStack)
+
+        NSLayoutConstraint.activate([
+            actionsStack.topAnchor.constraint(equalTo: actionsCard.topAnchor),
+            actionsStack.bottomAnchor.constraint(equalTo: actionsCard.bottomAnchor),
+            actionsStack.leadingAnchor.constraint(equalTo: actionsCard.leadingAnchor),
+            actionsStack.trailingAnchor.constraint(equalTo: actionsCard.trailingAnchor),
+        ])
+
+        let membersRow = makeActionRow(
+            iconName: "person.2",
+            iconColor: kit.theme.primaryColor,
+            title: "群成员",
+            subtitleLabel: memberCountLabel,
+            action: #selector(didTapMembers)
+        )
+        membersRow.accessibilityIdentifier = "group_detail_members_row"
+
+        let dividerContainer = UIView()
+        dividerContainer.translatesAutoresizingMaskIntoConstraints = false
+        let divider = UIView()
+        divider.backgroundColor = kit.theme.lineColor
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        dividerContainer.addSubview(divider)
+        NSLayoutConstraint.activate([
+            dividerContainer.heightAnchor.constraint(equalToConstant: 1),
+            divider.leadingAnchor.constraint(equalTo: dividerContainer.leadingAnchor, constant: 52),
+            divider.trailingAnchor.constraint(equalTo: dividerContainer.trailingAnchor),
+            divider.topAnchor.constraint(equalTo: dividerContainer.topAnchor),
+            divider.bottomAnchor.constraint(equalTo: dividerContainer.bottomAnchor),
+        ])
+
+        let topicRow = makeActionRow(
+            iconName: "bubble.left.and.bubble.right",
+            iconColor: UIColor(red: 74 / 255.0, green: 91 / 255.0, blue: 181 / 255.0, alpha: 1),
+            title: "群话题",
+            subtitleLabel: nil,
+            action: #selector(didTapGroupTopics)
+        )
+        topicRow.accessibilityIdentifier = "group_detail_topic_row"
+
+        actionsStack.addArrangedSubview(membersRow)
+        actionsStack.addArrangedSubview(dividerContainer)
+        actionsStack.addArrangedSubview(topicRow)
+
+        // 3. 底部独立圆角白卡片：红色「退出群聊 / 解散群聊」按钮
+        dangerButton.backgroundColor = kit.theme.surfaceColor
+        dangerButton.tintColor = kit.theme.badgeColor
+        dangerButton.setTitleColor(kit.theme.badgeColor, for: .normal)
+        dangerButton.titleLabel?.font = .systemFont(ofSize: 15.5, weight: .semibold)
+        dangerButton.layer.cornerRadius = 12
+        dangerButton.layer.borderWidth = 1
+        dangerButton.layer.borderColor = kit.theme.lineColor.cgColor
+        dangerButton.heightAnchor.constraint(equalToConstant: 48).isActive = true
+        dangerButton.addTarget(self, action: #selector(didTapDangerAction), for: .touchUpInside)
+        dangerButton.accessibilityIdentifier = "group_detail_danger_button"
+
+        contentStack.addArrangedSubview(headerCard)
+        contentStack.addArrangedSubview(actionsCard)
+        contentStack.setCustomSpacing(20, after: actionsCard)
+        contentStack.addArrangedSubview(dangerButton)
     }
 
-    public func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = UITableViewCell(style: .value1, reuseIdentifier: nil)
-        cell.backgroundColor = kit.theme.surfaceColor
-        cell.textLabel?.textColor = kit.theme.incomingTextColor
-        cell.detailTextLabel?.textColor = kit.theme.mutedColor
+    /// 创建统一样式的纯白圆角卡片容器
+    private func makeCardView(cornerRadius: CGFloat) -> UIView {
+        let card = UIView()
+        card.backgroundColor = kit.theme.surfaceColor
+        card.layer.cornerRadius = cornerRadius
+        card.layer.borderWidth = 1
+        card.layer.borderColor = kit.theme.lineColor.cgColor
+        card.clipsToBounds = true
+        return card
+    }
 
-        if indexPath.section == 0 {
-            switch indexPath.row {
-            case 0:
-                cell.textLabel?.text = "群名称"
-                cell.detailTextLabel?.text = group?.name ?? groupId
-            case 1:
-                cell.textLabel?.text = "群 ID"
-                cell.detailTextLabel?.text = groupId
-            case 2:
-                cell.textLabel?.text = "群成员"
-                cell.detailTextLabel?.text = "\(group?.memberCount ?? 0) 人"
-                cell.accessoryType = .disclosureIndicator
-            default:
-                cell.textLabel?.text = "群公告"
-                cell.detailTextLabel?.text = (group?.announcement?.isEmpty == false) ? group?.announcement : "暂无"
-            }
+    /// 创建中间卡片内的可点击功能行（左侧图标 + 标题/可选副标题 + 右侧灰色箭头）
+    private func makeActionRow(
+        iconName: String,
+        iconColor: UIColor,
+        title: String,
+        subtitleLabel: UILabel?,
+        action: Selector
+    ) -> UIControl {
+        let row = UIControl()
+        row.backgroundColor = kit.theme.surfaceColor
+        row.addTarget(self, action: action, for: .touchUpInside)
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        let iconView = UIImageView(image: UIImage(systemName: iconName))
+        iconView.tintColor = iconColor
+        iconView.contentMode = .scaleAspectFit
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+
+        let titleLbl = UILabel()
+        titleLbl.text = title
+        titleLbl.font = .systemFont(ofSize: 15.5, weight: .medium)
+        titleLbl.textColor = kit.theme.incomingTextColor
+
+        let textStack = UIStackView(arrangedSubviews: [titleLbl])
+        textStack.axis = .vertical
+        textStack.spacing = 2
+        textStack.isUserInteractionEnabled = false
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+
+        if let sub = subtitleLabel {
+            sub.font = .systemFont(ofSize: 12)
+            sub.textColor = kit.theme.mutedColor
+            textStack.addArrangedSubview(sub)
+        }
+
+        let chevron = UIImageView(image: UIImage(systemName: "chevron.right"))
+        chevron.tintColor = kit.theme.mutedColor
+        chevron.contentMode = .scaleAspectFit
+        chevron.translatesAutoresizingMaskIntoConstraints = false
+
+        row.addSubview(iconView)
+        row.addSubview(textStack)
+        row.addSubview(chevron)
+
+        NSLayoutConstraint.activate([
+            row.heightAnchor.constraint(greaterThanOrEqualToConstant: subtitleLabel == nil ? 54 : 62),
+
+            iconView.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 16),
+            iconView.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 22),
+            iconView.heightAnchor.constraint(equalToConstant: 22),
+
+            textStack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 14),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: chevron.leadingAnchor, constant: -12),
+            textStack.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+
+            chevron.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -16),
+            chevron.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            chevron.widthAnchor.constraint(equalToConstant: 12),
+            chevron.heightAnchor.constraint(equalToConstant: 16),
+        ])
+
+        return row
+    }
+
+    /// 是否为当前群的群主
+    private var isGroupOwner: Bool {
+        guard let ownerId = group?.ownerId, !ownerId.isEmpty else { return false }
+        return ownerId == SdkBridge.shared.currentUserId
+    }
+
+    /// 将当前群数据渲染到界面各卡片
+    private func applyGroupData() {
+        let displayTitle: String
+        if let name = group?.name, !name.isEmpty {
+            displayTitle = name
         } else {
-            cell.textLabel?.textAlignment = .center
-            if indexPath.row == 0 {
-                cell.textLabel?.text = "退出群聊"
-                cell.textLabel?.textColor = UIColor(red: 201 / 255.0, green: 122 / 255.0, blue: 22 / 255.0, alpha: 1)
-            } else {
-                cell.textLabel?.text = "解散群聊"
-                cell.textLabel?.textColor = kit.theme.badgeColor
-            }
+            displayTitle = groupId
         }
-        return cell
+        groupAvatarView.configure(
+            name: displayTitle,
+            seed: groupId,
+            avatarUrl: nil,
+            isGroup: true,
+            cornerRadius: 14,
+            fontSize: 20
+        )
+        groupNameLabel.text = displayTitle
+        groupIdLabel.text = "群 ID: \(groupId)"
+
+        let descText = (group?.description?.isEmpty == false) ? group?.description : group?.announcement
+        if let descText, !descText.isEmpty {
+            groupDescLabel.text = descText
+            groupDescLabel.isHidden = false
+        } else {
+            groupDescLabel.isHidden = true
+        }
+
+        memberCountLabel.text = "\(group?.memberCount ?? 0) 人"
+
+        let iconName = isGroupOwner ? "trash" : "rectangle.portrait.and.arrow.right"
+        let titleText = isGroupOwner ? " 解散群聊" : " 退出群聊"
+        dangerButton.setImage(UIImage(systemName: iconName), for: .normal)
+        dangerButton.setTitle(titleText, for: .normal)
     }
 
-    public func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
-        if indexPath.section == 0 && indexPath.row == 2 {
-            let vc = GroupMemberListViewController(groupId: groupId, kit: kit)
-            vc.hidesBottomBarWhenPushed = true
-            navigationController?.pushViewController(vc, animated: true)
-        } else if indexPath.section == 1 {
-            let isDestroy = indexPath.row == 1
-            let title = isDestroy ? "解散群聊" : "退出群聊"
-            let msg = isDestroy ? "解散后所有成员将被移出，确定继续？" : "确定退出当前群聊？"
-            let alert = UIAlertController(title: title, message: msg, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-            alert.addAction(UIAlertAction(title: title, style: .destructive) { [weak self] _ in
-                guard let self else { return }
-                Task {
-                    let ctx = self.kit.makeInternalCtx(flowName: isDestroy ? FlowNames.groupDestroyFlow : FlowNames.groupLeaveFlow, groupId: self.groupId)
-                    if isDestroy {
-                        try? await self.kit.run(Ops.groupDestroy, GroupDestroyInput(groupId: self.groupId), ctx: ctx)
-                    } else {
-                        try? await self.kit.run(Ops.groupLeave, GroupLeaveInput(groupId: self.groupId), ctx: ctx)
-                    }
-                    self.navigationController?.popToRootViewController(animated: true)
+    @objc private func didTapMembers() {
+        let vc = GroupMemberListViewController(groupId: groupId, kit: kit)
+        vc.hidesBottomBarWhenPushed = true
+        navigationController?.pushViewController(vc, animated: true)
+    }
+
+    @objc private func didTapGroupTopics() {
+        // 后续期入口：群话题，触发 featureUnavailable 事件由宿主统一提示「下期见」
+        kit.emitFeatureUnavailable(FeatureIds.messageThread)
+    }
+
+    @objc private func didTapDangerAction() {
+        let isDestroy = isGroupOwner
+        let title = isDestroy ? "解散群聊" : "退出群聊"
+        let msg = isDestroy ? "解散后所有成员将被移出，确定解散该群聊吗？" : "确定要退出当前群聊吗？"
+        let alert = UIAlertController(title: title, message: msg, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: isDestroy ? "解散" : "退出", style: .destructive) { [weak self] _ in
+            guard let self else { return }
+            Task {
+                let ctx = self.kit.makeInternalCtx(
+                    flowName: isDestroy ? FlowNames.groupDestroyFlow : FlowNames.groupLeaveFlow,
+                    groupId: self.groupId
+                )
+                if isDestroy {
+                    try? await self.kit.run(Ops.groupDestroy, GroupDestroyInput(groupId: self.groupId), ctx: ctx)
+                } else {
+                    try? await self.kit.run(Ops.groupLeave, GroupLeaveInput(groupId: self.groupId), ctx: ctx)
                 }
-            })
-            present(alert, animated: true)
-        }
+                self.navigationController?.popToRootViewController(animated: true)
+            }
+        })
+        present(alert, animated: true)
     }
 }
 

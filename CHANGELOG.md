@@ -2,6 +2,31 @@
 
 所有 `EMKit`（环信 UIKit 5.x iOS 端）的重要变更均记录在本文件中。
 
+## [0.3.0] - 2026-12-20
+
+- **修改人**：dujiepeng
+- **修改时间**：2026-12-20
+- **修改版本**：`0.3.0`
+- **修改内容**：
+  1. **核心层与 `HyphenateChat` 5.2.0 二期适配（`Catalog.swift`、`Models.swift`、`SdkBridge.swift`、`SdkBridgePhase2.swift`、`DataLayerOps.swift`）**：
+     - 同步最新 `v0.2.0` Catalog 契约，支持 `MessageType.combine`、`CombineBody`、`QuoteRef`、`ReactionItem`、`PinnedMessageInfo`、`ChatThreadInfo`、`TranslationResult` 与 `QuoteCodec`（兼容 `msgId` / `msgID` 跨端 JSON 编解码）；
+     - 扩展 `SdkBridge` 支持 `EMCombineMessageBody` / `downloadAndParseCombineMessage`（摘要 `[聊天记录]`）、`ext["msgQuote"]` 解析、编辑态（`isEdited`/`editedAt`）、置顶消息表、Reaction 列表、Thread 概览与译文缓存；
+     - 注册全部 19 个二期默认 Op（`message.edit` / `pin` / `unpin` / `loadPinned` / `forward` / `forwardCombine` / `downloadCombine` / `report` / `reactionAdd` / `reactionRemove` / `reactionList` / `reactionDetail` / `translate` 与 `thread.create` / `loadList` / `fetchDetail` / `updateName` / `leave` / `destroy`）；
+     - 监听 `EMChatManagerDelegate`（消息编辑、置顶变更、Reaction 变更）与 `EMThreadManagerDelegate`（话题创建/更新/解散/移出），幂等更新内存数据层并派发 `EventNames.messageEdited`、`messagePinnedChanged`、`messageReactionChanged`、`threadChanged`。
+  2. **多渲染器有序叠加插槽系统（`Kit.swift`、`Plugin.swift`、`ChatViewController.swift`）**：
+     - 新增 `registerSlotRenderer(for:ownerId:priority:renderer:)` 与 `renderSlotViews(for:context:)`，确保同一 `SlotIds.*` 多个插件渲染器按优先级有序叠加、互不覆盖；
+     - 完善插件 `replaces` 清理机制，替换旧插件或内置插件时自动清理其插槽渲染器、动作定制器与中间件；
+     - `ChatViewController` 接入 `chat.banner`、`composer.top`、`message.bubbleTop`、`message.bubbleBottom`、`message.status` 五大插槽、多选模式底部批量操作栏与回跳定位高亮。
+  3. **5 个二期内置插件（默认加载，支持宿主 `replaces`）**：
+     - `builtin.quote`（引用回复）、`builtin.edit`（消息编辑）、`builtin.pin`（消息置顶与 `PinnedMessagesViewController`）、`builtin.forward`（单条转发、多选逐条/合并转发、合并转发卡片与 `CombineDetailViewController` / `ForwardTargetViewController`）、`builtin.report`（消息举报与 `ReportMessageViewController`）。
+  4. **3 个独立 SPM Product 外部插件包（`Package.swift`）**：
+     - `EMKitReaction`（`Sources/EMKitReaction/`，`id: "plugin.reaction"`）：快捷表情栏 + 气泡下方回应胶囊 + 回应成员详情弹窗；
+     - `EMKitThread`（`Sources/EMKitThread/`，`id: "plugin.thread"`）：群消息话题入口条 + 群详情「群话题」入口 + `ThreadListViewController` + `ThreadChatViewController`；
+     - `EMKitTranslate`（`Sources/EMKitTranslate/`，`id: "plugin.translate"`）：支持 `translateProvider` 自定义接管与环信 SDK 默认翻译 + 气泡下方译文卡片（含收起按钮）。
+  5. **Demo 工程接入与单元测试**：
+     - `demo/EasemobDemo.xcodeproj` 关联并显式注入 `EMKitReaction`、`EMKitThread`、`EMKitTranslate` 三插件产品（`translateProvider` 优先走环信 SDK，未开通时回退示例译文）；
+     - 新增 `Tests/EMKitTests/Phase2Tests.swift`，补齐 `.swiftpm/xcode/xcshareddata/xcschemes/EMKit.xcscheme`，全量单元测试与 Demo 编译全部通过。
+
 ## [0.2.5] - 2026-12-20
 
 - **修改人**：dujiepeng

@@ -1,5 +1,5 @@
 // 由 tools/catalog/gen.mjs 根据 spec/catalog.json 生成，请勿手工修改。
-// catalog version 0.1.0
+// catalog version 0.2.0
 
 import Foundation
 
@@ -45,6 +45,7 @@ public enum MessageType: String, CaseIterable, Sendable {
     case file = "file"
     case location = "location"
     case userCard = "userCard"
+    case combine = "combine"
 }
 
 /// 消息状态
@@ -113,13 +114,21 @@ public struct Message: Sendable, Equatable {
     public var attachment: Attachment?
     public var location: Location?
     public var card: UserCard?
+    public var combine: CombineBody?
+    public var quote: QuoteRef?
+    public var isEdited: Bool?
+    public var editedAt: Int?
+    public var isPinned: Bool?
+    public var reactions: [ReactionItem]?
+    public var threadInfo: ChatThreadInfo?
+    public var translation: TranslationResult?
     public var timestamp: Int
     public var localTimestamp: Int
     public var status: MessageStatus
     public var direction: MessageDirection
     public var ext: [String: String]
 
-    public init(messageId: String, localId: String, conversationId: String, conversationType: ConversationType, from: String, to: String, type: MessageType, text: String? = nil, attachment: Attachment? = nil, location: Location? = nil, card: UserCard? = nil, timestamp: Int, localTimestamp: Int, status: MessageStatus, direction: MessageDirection, ext: [String: String]) {
+    public init(messageId: String, localId: String, conversationId: String, conversationType: ConversationType, from: String, to: String, type: MessageType, text: String? = nil, attachment: Attachment? = nil, location: Location? = nil, card: UserCard? = nil, combine: CombineBody? = nil, quote: QuoteRef? = nil, isEdited: Bool? = nil, editedAt: Int? = nil, isPinned: Bool? = nil, reactions: [ReactionItem]? = nil, threadInfo: ChatThreadInfo? = nil, translation: TranslationResult? = nil, timestamp: Int, localTimestamp: Int, status: MessageStatus, direction: MessageDirection, ext: [String: String]) {
         self.messageId = messageId
         self.localId = localId
         self.conversationId = conversationId
@@ -131,6 +140,14 @@ public struct Message: Sendable, Equatable {
         self.attachment = attachment
         self.location = location
         self.card = card
+        self.combine = combine
+        self.quote = quote
+        self.isEdited = isEdited
+        self.editedAt = editedAt
+        self.isPinned = isPinned
+        self.reactions = reactions
+        self.threadInfo = threadInfo
+        self.translation = translation
         self.timestamp = timestamp
         self.localTimestamp = localTimestamp
         self.status = status
@@ -274,6 +291,123 @@ public struct UserCard: Sendable, Equatable {
         self.userId = userId
         self.nickname = nickname
         self.avatarUrl = avatarUrl
+    }
+}
+
+/// 合并转发消息体（COMBINE）
+public struct CombineBody: Sendable, Equatable {
+    public var title: String
+    public var summary: String
+    public var compatibleText: String?
+    public var remoteUrl: String?
+    public var secret: String?
+    public var localPath: String?
+
+    public init(title: String, summary: String, compatibleText: String? = nil, remoteUrl: String? = nil, secret: String? = nil, localPath: String? = nil) {
+        self.title = title
+        self.summary = summary
+        self.compatibleText = compatibleText
+        self.remoteUrl = remoteUrl
+        self.secret = secret
+        self.localPath = localPath
+    }
+}
+
+/// 引用回复元数据（存入消息扩展字段 msgQuote）
+public struct QuoteRef: Sendable, Equatable {
+    public var msgId: String
+    public var msgSender: String
+    public var msgType: MessageType
+    public var msgPreview: String
+
+    public init(msgId: String, msgSender: String, msgType: MessageType, msgPreview: String) {
+        self.msgId = msgId
+        self.msgSender = msgSender
+        self.msgType = msgType
+        self.msgPreview = msgPreview
+    }
+}
+
+/// 单条消息的表情回应汇总
+public struct ReactionItem: Sendable, Equatable {
+    public var reaction: String
+    public var count: Int
+    public var isAddedBySelf: Bool
+    public var userList: [String]
+
+    public init(reaction: String, count: Int, isAddedBySelf: Bool, userList: [String]) {
+        self.reaction = reaction
+        self.count = count
+        self.isAddedBySelf = isAddedBySelf
+        self.userList = userList
+    }
+}
+
+/// 会话置顶消息信息
+public struct PinnedMessageInfo: Sendable, Equatable {
+    public var messageId: String
+    public var conversationId: String
+    public var operatorId: String
+    public var pinnedAt: Int
+
+    public init(messageId: String, conversationId: String, operatorId: String, pinnedAt: Int) {
+        self.messageId = messageId
+        self.conversationId = conversationId
+        self.operatorId = operatorId
+        self.pinnedAt = pinnedAt
+    }
+}
+
+/// 群话题信息
+public struct ChatThreadInfo: Sendable, Equatable {
+    public var threadId: String
+    public var threadName: String
+    public var parentId: String
+    public var messageId: String
+    public var ownerId: String?
+    public var messageCount: Int
+    public var memberCount: Int
+    public var createdAt: Int
+    public var lastMessagePreview: String?
+    public var lastMessageFrom: String?
+    public var lastMessageAt: Int?
+
+    public init(threadId: String, threadName: String, parentId: String, messageId: String, ownerId: String? = nil, messageCount: Int, memberCount: Int, createdAt: Int, lastMessagePreview: String? = nil, lastMessageFrom: String? = nil, lastMessageAt: Int? = nil) {
+        self.threadId = threadId
+        self.threadName = threadName
+        self.parentId = parentId
+        self.messageId = messageId
+        self.ownerId = ownerId
+        self.messageCount = messageCount
+        self.memberCount = memberCount
+        self.createdAt = createdAt
+        self.lastMessagePreview = lastMessagePreview
+        self.lastMessageFrom = lastMessageFrom
+        self.lastMessageAt = lastMessageAt
+    }
+}
+
+/// 消息翻译结果
+public struct TranslationResult: Sendable, Equatable {
+    public var messageId: String
+    public var languageCode: String
+    public var translatedText: String
+
+    public init(messageId: String, languageCode: String, translatedText: String) {
+        self.messageId = messageId
+        self.languageCode = languageCode
+        self.translatedText = translatedText
+    }
+}
+
+/// 消息转发目标会话
+public struct ForwardTarget: Sendable, Equatable {
+    public var conversationId: String
+    public var type: ConversationType
+
+    public init(conversationId: String, type: ConversationType) {
+        self.conversationId = conversationId
+        self.type = type
     }
 }
 
@@ -471,6 +605,240 @@ public struct MessageDownloadAttachmentOutput: Sendable, Equatable {
 
     public init(localPath: String) {
         self.localPath = localPath
+    }
+}
+
+/// message.edit 的输入
+public struct MessageEditInput: Sendable, Equatable {
+    public var messageId: String
+    public var text: String
+
+    public init(messageId: String, text: String) {
+        self.messageId = messageId
+        self.text = text
+    }
+}
+
+/// message.edit 的输出
+public struct MessageEditOutput: Sendable, Equatable {
+    public var message: Message
+
+    public init(message: Message) {
+        self.message = message
+    }
+}
+
+/// message.pin 的输入
+public struct MessagePinInput: Sendable, Equatable {
+    public var messageId: String
+
+    public init(messageId: String) {
+        self.messageId = messageId
+    }
+}
+
+/// message.pin 的输出
+public struct MessagePinOutput: Sendable, Equatable {
+    public var info: PinnedMessageInfo
+
+    public init(info: PinnedMessageInfo) {
+        self.info = info
+    }
+}
+
+/// message.unpin 的输入
+public struct MessageUnpinInput: Sendable, Equatable {
+    public var messageId: String
+
+    public init(messageId: String) {
+        self.messageId = messageId
+    }
+}
+
+/// message.loadPinned 的输入
+public struct MessageLoadPinnedInput: Sendable, Equatable {
+    public var conversationId: String
+    public var type: ConversationType
+
+    public init(conversationId: String, type: ConversationType) {
+        self.conversationId = conversationId
+        self.type = type
+    }
+}
+
+/// message.loadPinned 的输出
+public struct MessageLoadPinnedOutput: Sendable, Equatable {
+    public var items: [PinnedMessageInfo]
+
+    public init(items: [PinnedMessageInfo]) {
+        self.items = items
+    }
+}
+
+/// message.forward 的输入
+public struct MessageForwardInput: Sendable, Equatable {
+    public var messageIds: [String]
+    public var targets: [ForwardTarget]
+
+    public init(messageIds: [String], targets: [ForwardTarget]) {
+        self.messageIds = messageIds
+        self.targets = targets
+    }
+}
+
+/// message.forward 的输出
+public struct MessageForwardOutput: Sendable, Equatable {
+    public var messages: [Message]
+
+    public init(messages: [Message]) {
+        self.messages = messages
+    }
+}
+
+/// message.forwardCombine 的输入
+public struct MessageForwardCombineInput: Sendable, Equatable {
+    public var messageIds: [String]
+    public var targets: [ForwardTarget]
+    public var title: String
+    public var summary: String
+    public var compatibleText: String?
+
+    public init(messageIds: [String], targets: [ForwardTarget], title: String, summary: String, compatibleText: String? = nil) {
+        self.messageIds = messageIds
+        self.targets = targets
+        self.title = title
+        self.summary = summary
+        self.compatibleText = compatibleText
+    }
+}
+
+/// message.forwardCombine 的输出
+public struct MessageForwardCombineOutput: Sendable, Equatable {
+    public var messages: [Message]
+
+    public init(messages: [Message]) {
+        self.messages = messages
+    }
+}
+
+/// message.downloadCombine 的输入
+public struct MessageDownloadCombineInput: Sendable, Equatable {
+    public var messageId: String
+
+    public init(messageId: String) {
+        self.messageId = messageId
+    }
+}
+
+/// message.downloadCombine 的输出
+public struct MessageDownloadCombineOutput: Sendable, Equatable {
+    public var messages: [Message]
+
+    public init(messages: [Message]) {
+        self.messages = messages
+    }
+}
+
+/// message.report 的输入
+public struct MessageReportInput: Sendable, Equatable {
+    public var messageId: String
+    public var tag: String
+    public var reason: String?
+
+    public init(messageId: String, tag: String, reason: String? = nil) {
+        self.messageId = messageId
+        self.tag = tag
+        self.reason = reason
+    }
+}
+
+/// message.reactionAdd 的输入
+public struct MessageReactionAddInput: Sendable, Equatable {
+    public var messageId: String
+    public var reaction: String
+
+    public init(messageId: String, reaction: String) {
+        self.messageId = messageId
+        self.reaction = reaction
+    }
+}
+
+/// message.reactionRemove 的输入
+public struct MessageReactionRemoveInput: Sendable, Equatable {
+    public var messageId: String
+    public var reaction: String
+
+    public init(messageId: String, reaction: String) {
+        self.messageId = messageId
+        self.reaction = reaction
+    }
+}
+
+/// message.reactionList 的输入
+public struct MessageReactionListInput: Sendable, Equatable {
+    public var messageIds: [String]
+    public var type: ConversationType
+    public var groupId: String?
+
+    public init(messageIds: [String], type: ConversationType, groupId: String? = nil) {
+        self.messageIds = messageIds
+        self.type = type
+        self.groupId = groupId
+    }
+}
+
+/// message.reactionList 的输出
+public struct MessageReactionListOutput: Sendable, Equatable {
+    public var items: [ReactionItem]
+
+    public init(items: [ReactionItem]) {
+        self.items = items
+    }
+}
+
+/// message.reactionDetail 的输入
+public struct MessageReactionDetailInput: Sendable, Equatable {
+    public var messageId: String
+    public var reaction: String
+    public var cursor: String?
+    public var limit: Int
+
+    public init(messageId: String, reaction: String, cursor: String? = nil, limit: Int) {
+        self.messageId = messageId
+        self.reaction = reaction
+        self.cursor = cursor
+        self.limit = limit
+    }
+}
+
+/// message.reactionDetail 的输出
+public struct MessageReactionDetailOutput: Sendable, Equatable {
+    public var userIds: [String]
+    public var nextCursor: String?
+
+    public init(userIds: [String], nextCursor: String? = nil) {
+        self.userIds = userIds
+        self.nextCursor = nextCursor
+    }
+}
+
+/// message.translate 的输入
+public struct MessageTranslateInput: Sendable, Equatable {
+    public var messageId: String
+    public var targetLanguages: [String]
+
+    public init(messageId: String, targetLanguages: [String]) {
+        self.messageId = messageId
+        self.targetLanguages = targetLanguages
+    }
+}
+
+/// message.translate 的输出
+public struct MessageTranslateOutput: Sendable, Equatable {
+    public var result: TranslationResult
+
+    public init(result: TranslationResult) {
+        self.result = result
     }
 }
 
@@ -708,6 +1076,99 @@ public struct GroupTransferOwnerInput: Sendable, Equatable {
     public init(groupId: String, newOwnerId: String) {
         self.groupId = groupId
         self.newOwnerId = newOwnerId
+    }
+}
+
+/// thread.create 的输入
+public struct ThreadCreateInput: Sendable, Equatable {
+    public var groupId: String
+    public var messageId: String
+    public var name: String
+
+    public init(groupId: String, messageId: String, name: String) {
+        self.groupId = groupId
+        self.messageId = messageId
+        self.name = name
+    }
+}
+
+/// thread.create 的输出
+public struct ThreadCreateOutput: Sendable, Equatable {
+    public var thread: ChatThreadInfo
+
+    public init(thread: ChatThreadInfo) {
+        self.thread = thread
+    }
+}
+
+/// thread.loadList 的输入
+public struct ThreadLoadListInput: Sendable, Equatable {
+    public var groupId: String
+    public var cursor: String?
+    public var limit: Int
+
+    public init(groupId: String, cursor: String? = nil, limit: Int) {
+        self.groupId = groupId
+        self.cursor = cursor
+        self.limit = limit
+    }
+}
+
+/// thread.loadList 的输出
+public struct ThreadLoadListOutput: Sendable, Equatable {
+    public var items: [ChatThreadInfo]
+    public var nextCursor: String?
+
+    public init(items: [ChatThreadInfo], nextCursor: String? = nil) {
+        self.items = items
+        self.nextCursor = nextCursor
+    }
+}
+
+/// thread.fetchDetail 的输入
+public struct ThreadFetchDetailInput: Sendable, Equatable {
+    public var threadId: String
+
+    public init(threadId: String) {
+        self.threadId = threadId
+    }
+}
+
+/// thread.fetchDetail 的输出
+public struct ThreadFetchDetailOutput: Sendable, Equatable {
+    public var thread: ChatThreadInfo
+
+    public init(thread: ChatThreadInfo) {
+        self.thread = thread
+    }
+}
+
+/// thread.updateName 的输入
+public struct ThreadUpdateNameInput: Sendable, Equatable {
+    public var threadId: String
+    public var name: String
+
+    public init(threadId: String, name: String) {
+        self.threadId = threadId
+        self.name = name
+    }
+}
+
+/// thread.leave 的输入
+public struct ThreadLeaveInput: Sendable, Equatable {
+    public var threadId: String
+
+    public init(threadId: String) {
+        self.threadId = threadId
+    }
+}
+
+/// thread.destroy 的输入
+public struct ThreadDestroyInput: Sendable, Equatable {
+    public var threadId: String
+
+    public init(threadId: String) {
+        self.threadId = threadId
     }
 }
 
@@ -1277,6 +1738,119 @@ public struct MessageRecallFlowData: Sendable, Equatable {
     }
 }
 
+/// message.forwardFlow 的输入
+public struct MessageForwardFlowInput: Sendable, Equatable {
+    public var messageIds: [String]
+
+    public init(messageIds: [String]) {
+        self.messageIds = messageIds
+    }
+}
+
+/// message.forwardFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+public struct MessageForwardFlowData: Sendable, Equatable {
+    public var messageIds: [String]
+    public var targets: [ForwardTarget]
+    public var extra: [String: String]?
+
+    public init(messageIds: [String], targets: [ForwardTarget], extra: [String: String]? = nil) {
+        self.messageIds = messageIds
+        self.targets = targets
+        self.extra = extra
+    }
+}
+
+/// message.forwardCombineFlow 的输入
+public struct MessageForwardCombineFlowInput: Sendable, Equatable {
+    public var messageIds: [String]
+    public var title: String
+    public var summary: String
+
+    public init(messageIds: [String], title: String, summary: String) {
+        self.messageIds = messageIds
+        self.title = title
+        self.summary = summary
+    }
+}
+
+/// message.forwardCombineFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+public struct MessageForwardCombineFlowData: Sendable, Equatable {
+    public var messageIds: [String]
+    public var title: String
+    public var summary: String
+    public var targets: [ForwardTarget]
+    public var extra: [String: String]?
+
+    public init(messageIds: [String], title: String, summary: String, targets: [ForwardTarget], extra: [String: String]? = nil) {
+        self.messageIds = messageIds
+        self.title = title
+        self.summary = summary
+        self.targets = targets
+        self.extra = extra
+    }
+}
+
+/// message.reportFlow 的输入
+public struct MessageReportFlowInput: Sendable, Equatable {
+    public var messageId: String
+
+    public init(messageId: String) {
+        self.messageId = messageId
+    }
+}
+
+/// message.reportFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+public struct MessageReportFlowData: Sendable, Equatable {
+    public var messageId: String
+    public var tag: String?
+    public var reason: String?
+    public var extra: [String: String]?
+
+    public init(messageId: String, tag: String? = nil, reason: String? = nil, extra: [String: String]? = nil) {
+        self.messageId = messageId
+        self.tag = tag
+        self.reason = reason
+        self.extra = extra
+    }
+}
+
+/// thread.createFlow 的输入
+public struct ThreadCreateFlowInput: Sendable, Equatable {
+    public var groupId: String
+    public var messageId: String
+
+    public init(groupId: String, messageId: String) {
+        self.groupId = groupId
+        self.messageId = messageId
+    }
+}
+
+/// thread.createFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+public struct ThreadCreateFlowData: Sendable, Equatable {
+    public var groupId: String
+    public var messageId: String
+    public var name: String?
+    public var threadId: String?
+    public var extra: [String: String]?
+
+    public init(groupId: String, messageId: String, name: String? = nil, threadId: String? = nil, extra: [String: String]? = nil) {
+        self.groupId = groupId
+        self.messageId = messageId
+        self.name = name
+        self.threadId = threadId
+        self.extra = extra
+    }
+}
+
+/// thread.createFlow 的输出
+public struct ThreadCreateFlowOutput: Sendable, Equatable {
+    public var threadId: String
+
+    public init(threadId: String) {
+        self.threadId = threadId
+    }
+}
+
 /// conversation.tap 的载荷
 public struct ConversationTapPayload: Sendable, Equatable {
     public var conversationId: String
@@ -1439,6 +2013,61 @@ public struct NewChatContactTapPayload: Sendable, Equatable {
     }
 }
 
+/// message.quoteTap 的载荷
+public struct MessageQuoteTapPayload: Sendable, Equatable {
+    public var conversationId: String
+    public var messageId: String
+    public var quotedMessageId: String
+
+    public init(conversationId: String, messageId: String, quotedMessageId: String) {
+        self.conversationId = conversationId
+        self.messageId = messageId
+        self.quotedMessageId = quotedMessageId
+    }
+}
+
+/// message.combineTap 的载荷
+public struct MessageCombineTapPayload: Sendable, Equatable {
+    public var messageId: String
+
+    public init(messageId: String) {
+        self.messageId = messageId
+    }
+}
+
+/// message.threadTap 的载荷
+public struct MessageThreadTapPayload: Sendable, Equatable {
+    public var groupId: String
+    public var threadId: String
+    public var messageId: String
+
+    public init(groupId: String, threadId: String, messageId: String) {
+        self.groupId = groupId
+        self.threadId = threadId
+        self.messageId = messageId
+    }
+}
+
+/// chat.pinnedBannerTap 的载荷
+public struct ChatPinnedBannerTapPayload: Sendable, Equatable {
+    public var conversationId: String
+    public var type: ConversationType
+
+    public init(conversationId: String, type: ConversationType) {
+        self.conversationId = conversationId
+        self.type = type
+    }
+}
+
+/// groupDetail.threadsTap 的载荷
+public struct GroupDetailThreadsTapPayload: Sendable, Equatable {
+    public var groupId: String
+
+    public init(groupId: String) {
+        self.groupId = groupId
+    }
+}
+
 /// flow.completed 的载荷
 public struct FlowCompletedPayload: Sendable, Equatable {
     public var flow: String
@@ -1543,6 +2172,64 @@ public struct ConnectionChangedPayload: Sendable, Equatable {
     }
 }
 
+/// message.edited 的载荷
+public struct MessageEditedPayload: Sendable, Equatable {
+    public var conversationId: String
+    public var messageId: String
+    public var text: String
+    public var editedAt: Int
+
+    public init(conversationId: String, messageId: String, text: String, editedAt: Int) {
+        self.conversationId = conversationId
+        self.messageId = messageId
+        self.text = text
+        self.editedAt = editedAt
+    }
+}
+
+/// message.pinnedChanged 的载荷
+public struct MessagePinnedChangedPayload: Sendable, Equatable {
+    public var conversationId: String
+    public var messageId: String
+    public var pinned: Bool
+    public var operatorId: String
+    public var timestamp: Int
+
+    public init(conversationId: String, messageId: String, pinned: Bool, operatorId: String, timestamp: Int) {
+        self.conversationId = conversationId
+        self.messageId = messageId
+        self.pinned = pinned
+        self.operatorId = operatorId
+        self.timestamp = timestamp
+    }
+}
+
+/// message.reactionChanged 的载荷
+public struct MessageReactionChangedPayload: Sendable, Equatable {
+    public var conversationId: String
+    public var messageId: String
+    public var reactions: [ReactionItem]
+
+    public init(conversationId: String, messageId: String, reactions: [ReactionItem]) {
+        self.conversationId = conversationId
+        self.messageId = messageId
+        self.reactions = reactions
+    }
+}
+
+/// thread.changed 的载荷
+public struct ThreadChangedPayload: Sendable, Equatable {
+    public var groupId: String
+    public var threadId: String
+    public var eventType: String
+
+    public init(groupId: String, threadId: String, eventType: String) {
+        self.groupId = groupId
+        self.threadId = threadId
+        self.eventType = eventType
+    }
+}
+
 public enum Ops {
     public static let authLogin = Op<AuthLoginInput, Void>("auth.login")
     public static let authLogout = Op<Void, Void>("auth.logout")
@@ -1559,6 +2246,19 @@ public enum Ops {
     public static let messageDelete = Op<MessageDeleteInput, Void>("message.delete")
     public static let messageSendReadAck = Op<MessageSendReadAckInput, Void>("message.sendReadAck")
     public static let messageDownloadAttachment = Op<MessageDownloadAttachmentInput, MessageDownloadAttachmentOutput>("message.downloadAttachment")
+    public static let messageEdit = Op<MessageEditInput, MessageEditOutput>("message.edit")
+    public static let messagePin = Op<MessagePinInput, MessagePinOutput>("message.pin")
+    public static let messageUnpin = Op<MessageUnpinInput, Void>("message.unpin")
+    public static let messageLoadPinned = Op<MessageLoadPinnedInput, MessageLoadPinnedOutput>("message.loadPinned")
+    public static let messageForward = Op<MessageForwardInput, MessageForwardOutput>("message.forward")
+    public static let messageForwardCombine = Op<MessageForwardCombineInput, MessageForwardCombineOutput>("message.forwardCombine")
+    public static let messageDownloadCombine = Op<MessageDownloadCombineInput, MessageDownloadCombineOutput>("message.downloadCombine")
+    public static let messageReport = Op<MessageReportInput, Void>("message.report")
+    public static let messageReactionAdd = Op<MessageReactionAddInput, Void>("message.reactionAdd")
+    public static let messageReactionRemove = Op<MessageReactionRemoveInput, Void>("message.reactionRemove")
+    public static let messageReactionList = Op<MessageReactionListInput, MessageReactionListOutput>("message.reactionList")
+    public static let messageReactionDetail = Op<MessageReactionDetailInput, MessageReactionDetailOutput>("message.reactionDetail")
+    public static let messageTranslate = Op<MessageTranslateInput, MessageTranslateOutput>("message.translate")
     public static let contactLoadList = Op<Void, ContactLoadListOutput>("contact.loadList")
     public static let contactSearchUser = Op<ContactSearchUserInput, ContactSearchUserOutput>("contact.searchUser")
     public static let contactSendRequest = Op<ContactSendRequestInput, Void>("contact.sendRequest")
@@ -1577,6 +2277,12 @@ public enum Ops {
     public static let groupLeave = Op<GroupLeaveInput, Void>("group.leave")
     public static let groupDestroy = Op<GroupDestroyInput, Void>("group.destroy")
     public static let groupTransferOwner = Op<GroupTransferOwnerInput, Void>("group.transferOwner")
+    public static let threadCreate = Op<ThreadCreateInput, ThreadCreateOutput>("thread.create")
+    public static let threadLoadList = Op<ThreadLoadListInput, ThreadLoadListOutput>("thread.loadList")
+    public static let threadFetchDetail = Op<ThreadFetchDetailInput, ThreadFetchDetailOutput>("thread.fetchDetail")
+    public static let threadUpdateName = Op<ThreadUpdateNameInput, Void>("thread.updateName")
+    public static let threadLeave = Op<ThreadLeaveInput, Void>("thread.leave")
+    public static let threadDestroy = Op<ThreadDestroyInput, Void>("thread.destroy")
     public static let membersSelect = Op<MembersSelectInput, MembersSelectOutput>("members.select")
     public static let contactPick = Op<ContactPickInput, ContactPickOutput>("contact.pick")
     public static let mediaPickImage = Op<MediaPickImageInput, MediaPickImageOutput>("media.pickImage")
@@ -1604,6 +2310,10 @@ public enum Ops {
     public static let messageSendCardFlow = Op<MessageSendCardFlowInput, Void>("message.sendCardFlow")
     public static let messageSendVoiceFlow = Op<MessageSendVoiceFlowInput, Void>("message.sendVoiceFlow")
     public static let messageRecallFlow = Op<MessageRecallFlowInput, Void>("message.recallFlow")
+    public static let messageForwardFlow = Op<MessageForwardFlowInput, Void>("message.forwardFlow")
+    public static let messageForwardCombineFlow = Op<MessageForwardCombineFlowInput, Void>("message.forwardCombineFlow")
+    public static let messageReportFlow = Op<MessageReportFlowInput, Void>("message.reportFlow")
+    public static let threadCreateFlow = Op<ThreadCreateFlowInput, ThreadCreateFlowOutput>("thread.createFlow")
 }
 
 public enum Intents {
@@ -1629,6 +2339,11 @@ public enum Intents {
     public static let conversationsNewChatTap = Intent<Void>("conversations.newChatTap")
     public static let newChatContactTap = Intent<NewChatContactTapPayload>("newChat.contactTap")
     public static let newChatCreateGroupTap = Intent<Void>("newChat.createGroupTap")
+    public static let messageQuoteTap = Intent<MessageQuoteTapPayload>("message.quoteTap")
+    public static let messageCombineTap = Intent<MessageCombineTapPayload>("message.combineTap")
+    public static let messageThreadTap = Intent<MessageThreadTapPayload>("message.threadTap")
+    public static let chatPinnedBannerTap = Intent<ChatPinnedBannerTapPayload>("chat.pinnedBannerTap")
+    public static let groupDetailThreadsTap = Intent<GroupDetailThreadsTapPayload>("groupDetail.threadsTap")
 }
 
 public enum PageIds {
@@ -1664,6 +2379,18 @@ public enum PageIds {
     public static let voiceRecorder = "voiceRecorder"
     /// 确认框
     public static let confirmDialog = "confirmDialog"
+    /// 合并转发聊天记录详情
+    public static let combineDetail = "combineDetail"
+    /// 会话置顶消息列表
+    public static let pinnedMessages = "pinnedMessages"
+    /// 选择举报原因并填写说明
+    public static let reportMessage = "reportMessage"
+    /// 群话题列表
+    public static let threadList = "threadList"
+    /// 群话题聊天页
+    public static let threadChat = "threadChat"
+    /// 选择转发目标会话（联系人或群组）
+    public static let forwardTarget = "forwardTarget"
 }
 
 public enum EventNames {
@@ -1686,6 +2413,14 @@ public enum EventNames {
     /// kit 会先尝试通过 tokenProvider 续期
     public static let authTokenWillExpire = "auth.tokenWillExpire"
     public static let authTokenExpired = "auth.tokenExpired"
+    /// 消息内容被编辑
+    public static let messageEdited = "message.edited"
+    /// 消息置顶状态变更
+    public static let messagePinnedChanged = "message.pinnedChanged"
+    /// 消息表情回应变更
+    public static let messageReactionChanged = "message.reactionChanged"
+    /// 群话题创建、更新、解散或成员变更
+    public static let threadChanged = "thread.changed"
 }
 
 public enum FeatureIds {
@@ -1766,6 +2501,8 @@ public enum MessageTypeIds {
     public static let location = "location"
     /// 名片
     public static let userCard = "userCard"
+    /// 合并转发消息，预览为 [聊天记录]
+    public static let combine = "combine"
 }
 
 public enum BuiltinPluginIds {
@@ -1779,6 +2516,16 @@ public enum BuiltinPluginIds {
     public static let media = "builtin.media"
     /// 录音、发送、语音气泡和播放
     public static let voice = "builtin.voice"
+    /// 消息引用回复：输入框引用预览条、气泡内引用块、点击回跳原消息
+    public static let quote = "builtin.quote"
+    /// 消息编辑：已发文本消息编辑与“已编辑”角标展示
+    public static let edit = "builtin.edit"
+    /// 消息置顶：聊天页顶部置顶横幅、置顶/取消置顶与置顶消息列表
+    public static let pin = "builtin.pin"
+    /// 消息转发与多选：单条转发、多选工具栏、逐条/合并转发与聊天记录详情页
+    public static let forward = "builtin.forward"
+    /// 消息举报：举报原因选择弹窗与提交举报
+    public static let report = "builtin.report"
 }
 
 public enum FlowNames {
@@ -1804,6 +2551,14 @@ public enum FlowNames {
     public static let messageSendCardFlow = "message.sendCardFlow"
     public static let messageSendVoiceFlow = "message.sendVoiceFlow"
     public static let messageRecallFlow = "message.recallFlow"
+    /// 选择转发目标后逐条转发消息
+    public static let messageForwardFlow = "message.forwardFlow"
+    /// 选择转发目标后合并转发为一条聊天记录消息
+    public static let messageForwardCombineFlow = "message.forwardCombineFlow"
+    /// 选择举报分类与说明后提交举报
+    public static let messageReportFlow = "message.reportFlow"
+    /// 基于群消息创建话题并进入话题聊天页
+    public static let threadCreateFlow = "thread.createFlow"
 }
 
 public enum ContactAddFlowSteps {
@@ -1896,6 +2651,26 @@ public enum MessageSendVoiceFlowSteps {
 public enum MessageRecallFlowSteps {
     public static let confirm = "confirm"
     public static let recall = "recall"
+}
+
+public enum MessageForwardFlowSteps {
+    public static let selectTarget = "selectTarget"
+    public static let forward = "forward"
+}
+
+public enum MessageForwardCombineFlowSteps {
+    public static let selectTarget = "selectTarget"
+    public static let forwardCombine = "forwardCombine"
+}
+
+public enum MessageReportFlowSteps {
+    public static let fillReason = "fillReason"
+    public static let report = "report"
+}
+
+public enum ThreadCreateFlowSteps {
+    public static let create = "create"
+    public static let openThread = "openThread"
 }
 
 public enum ComposerPlusActions {
@@ -2099,5 +2874,21 @@ public enum FlowStepSpecs {
     public static let messageRecallFlow: [FlowStepSpec] = [
         FlowStepSpec(id: "confirm", kind: "op", target: "dialog.confirm"),
         FlowStepSpec(id: "recall", kind: "op", target: "message.recall"),
+    ]
+    public static let messageForwardFlow: [FlowStepSpec] = [
+        FlowStepSpec(id: "selectTarget", kind: "page", target: "forwardTarget"),
+        FlowStepSpec(id: "forward", kind: "op", target: "message.forward"),
+    ]
+    public static let messageForwardCombineFlow: [FlowStepSpec] = [
+        FlowStepSpec(id: "selectTarget", kind: "page", target: "forwardTarget"),
+        FlowStepSpec(id: "forwardCombine", kind: "op", target: "message.forwardCombine"),
+    ]
+    public static let messageReportFlow: [FlowStepSpec] = [
+        FlowStepSpec(id: "fillReason", kind: "page", target: "reportMessage"),
+        FlowStepSpec(id: "report", kind: "op", target: "message.report"),
+    ]
+    public static let threadCreateFlow: [FlowStepSpec] = [
+        FlowStepSpec(id: "create", kind: "op", target: "thread.create"),
+        FlowStepSpec(id: "openThread", kind: "nav", target: "threadChat"),
     ]
 }

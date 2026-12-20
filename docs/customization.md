@@ -1,6 +1,6 @@
 # EMKit 自定义与扩展指南 (iOS)
 
-本文档面向基于 **EMKit (`0.2.4`)** 进行深度品牌化与业务定制的 iOS 开发者，系统介绍 EMKit 的**五档 UI 定制体系**、**四档行为介入体系**、**消息管道与全局渲染器**、**路由与流程步骤编排**以及**插件开发与冲突治理**。
+本文档面向基于 **EMKit (`0.3.0`)** 进行深度品牌化与业务定制的 iOS 开发者，系统介绍 EMKit 的**五档 UI 定制体系**、**四档行为介入体系**、**多渲染器有序叠加插槽系统**、**消息管道与全局渲染器**、**路由与流程步骤编排**以及**二期内置插件与独立 SPM 外部插件开发与冲突治理**。
 
 ---
 
@@ -29,7 +29,28 @@ EMKit 将 UI 定制与业务行为介入解耦为两套由浅入深的体系，�
 | **第 2 档** | 内置交互触发与呈现样式 | 长按菜单（气泡/底部面板）、会话操作（侧滑/长按）、`KitActionPlacement` | 保持默认业务逻辑，按偏好调整交互触发与呈现风格 |
 | **第 3 档** | 菜单与面板动作列表 | `Kit.shared.customizeActions(for:customizer:)`、`ActionListIds`、`KitAction` | 增删改查加号面板、消息长按、会话操作、资料页动作 |
 | **第 4 档** | 自定义动作呈现器 | `Kit.shared.resolveActions(for:defaults:)` + 宿主自绘菜单并回调 `action.perform()` | 用业务自己的弹出菜单/气泡浮层绘制动作列表，业务逻辑仍由 Kit 执行 |
-| **第 5 档** | 局部渲染插槽与整页替换 | `registerMessageRenderer(for:renderer:)`、`makeSlotView(_:)`、`SlotIds`、`HostStep<T>` | 用 `UIView` 或 SwiftUI `View` 定制消息气泡、局部区域，或用宿主页面替换流程中的整页 |
+| **第 5 档** | 局部渲染插槽与整页替换 | `registerMessageRenderer(for:renderer:)`、`registerSlotRenderer(for:priority:renderer:)`、`makeSlotView(_:)`、`SlotIds`、`HostStep<T>` | 用 `UIView` 或 SwiftUI `View` 定制消息气泡、在同一插槽有序叠加多个插件视图（如 Reaction + Thread + Translate），或用宿主页面替换流程中的整页 |
+
+### 二期独立 SPM 插件产品（按需集成）
+
+从 `0.3.0` 起，`Package.swift` 暴露 4 个独立 library product：`EMKit`（核心库 + 11 个内置插件）、`EMKitReaction`、`EMKitThread`、`EMKitTranslate`。宿主按需勾选产品并在 `KitConfig(plugins:)` 中显式注入：
+
+```swift
+import EMKit
+import EMKitReaction
+import EMKitThread
+import EMKitTranslate
+
+let config = KitConfig(
+    tokenProvider: { userId in try await MyAppServer.fetchToken(userId: userId) },
+    plugins: [
+        EMKitReactionPlugin(),
+        EMKitThreadPlugin(),
+        EMKitTranslatePlugin(targetLanguage: "zh-Hans"), // 也支持传入 translateProvider 自定义接管
+    ]
+)
+Kit.shared.setup(config: config)
+```
 
 ### 四档行为介入
 

@@ -1,6 +1,9 @@
 import UIKit
 import HyphenateChat
 import EMKit
+import EMKitReaction
+import EMKitThread
+import EMKitTranslate
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -16,11 +19,33 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         options.autoLoadConversations = true
         EMClient.shared().initializeSDK(with: options)
 
-        // 2. 注入 Kit 配置：Token 获取委托给 Demo 的 ChatService（请求 server-demo）
+        // 2. 注入 Kit 配置：Token 获取委托给 Demo 的 ChatService（请求 server-demo），并显式注入 3 个二期独立外部插件
+        let translatePlugin = EMKitTranslatePlugin(targetLanguage: "zh-Hans") { message, lang in
+            // 优先走环信 SDK 翻译服务；若测试应用未开通翻译服务，优雅回退示例译文方便演示
+            do {
+                let result = try await SdkBridge.shared.translateMessage(
+                    messageId: message.messageId,
+                    targetLanguages: [lang]
+                )
+                if !result.translatedText.isEmpty {
+                    return result.translatedText
+                }
+            } catch {
+                // SDK 未开通或调用失败，回退示例译文
+            }
+            let raw = message.text ?? ""
+            return "[示例译文·\(lang)] \(raw)"
+        }
+
         let kitConfig = KitConfig(
             tokenProvider: { userId in
                 try await ChatService.shared.fetchToken(userId: userId)
             },
+            plugins: [
+                EMKitReactionPlugin(),
+                EMKitThreadPlugin(),
+                translatePlugin,
+            ],
             theme: .default
         )
         Kit.shared.setup(config: kitConfig)

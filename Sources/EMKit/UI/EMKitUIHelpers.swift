@@ -211,10 +211,10 @@ final class EMSearchBarView: UIView, UITextFieldDelegate {
 
 // MARK: - 轻提示条
 
-/// 顶部/底部轻量提示气泡（用于复制、发送好友申请等即时反馈）
+/// 顶部/底部轻量提示气泡（用于复制、发送好友申请及插件反馈）
 @MainActor
-enum EMToast {
-    static func show(_ text: String, in view: UIView) {
+public enum EMToast {
+    public static func show(_ text: String, in view: UIView) {
         let label = UILabel()
         label.text = "  \(text)  "
         label.font = .systemFont(ofSize: 13, weight: .medium)

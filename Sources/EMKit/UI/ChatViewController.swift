@@ -663,8 +663,11 @@ final class MessageCollectionViewCell: UICollectionViewCell {
 
     private let timeHeaderLabel = UILabel()
     private var timeHeaderHeightConstraint: NSLayoutConstraint!
+    private let selectCheckView = UIImageView()
+    private var selectCheckWidthConstraint: NSLayoutConstraint!
     private let avatarView = EMAvatarView()
     private let senderLabel = UILabel()
+    private let bubbleTopStack = UIStackView()
     private let bubbleContainer = UIView()
     private let contentLabel = UILabel()
     private let thumbImageView = UIImageView()
@@ -672,6 +675,8 @@ final class MessageCollectionViewCell: UICollectionViewCell {
     private let videoBubbleView = EMVideoBubbleView()
     private let fileBubbleView = EMFileBubbleView()
     private let voiceBubbleView = EMVoiceBubbleView()
+    private let bubbleBottomStack = UIStackView()
+    private let statusStack = UIStackView()
     private let statusLabel = UILabel()
 
     private var outgoingConstraints: [NSLayoutConstraint] = []
@@ -701,10 +706,18 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         timeHeaderLabel.textAlignment = .center
         timeHeaderLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        selectCheckView.contentMode = .scaleAspectFit
+        selectCheckView.isHidden = true
+        selectCheckView.translatesAutoresizingMaskIntoConstraints = false
+
         avatarView.translatesAutoresizingMaskIntoConstraints = false
 
         senderLabel.font = .systemFont(ofSize: 11)
         senderLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        bubbleTopStack.axis = .vertical
+        bubbleTopStack.spacing = 4
+        bubbleTopStack.translatesAutoresizingMaskIntoConstraints = false
 
         bubbleContainer.layer.masksToBounds = true
         bubbleContainer.translatesAutoresizingMaskIntoConstraints = false
@@ -749,14 +762,26 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         voiceBubbleView.isHidden = true
         voiceBubbleView.translatesAutoresizingMaskIntoConstraints = false
 
+        bubbleBottomStack.axis = .vertical
+        bubbleBottomStack.spacing = 4
+        bubbleBottomStack.translatesAutoresizingMaskIntoConstraints = false
+
+        statusStack.axis = .horizontal
+        statusStack.spacing = 6
+        statusStack.alignment = .center
+        statusStack.translatesAutoresizingMaskIntoConstraints = false
+
         statusLabel.font = .systemFont(ofSize: 10.5)
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
         contentView.addSubview(timeHeaderLabel)
+        contentView.addSubview(selectCheckView)
         contentView.addSubview(avatarView)
         contentView.addSubview(senderLabel)
+        contentView.addSubview(bubbleTopStack)
         contentView.addSubview(bubbleContainer)
-        contentView.addSubview(statusLabel)
+        contentView.addSubview(bubbleBottomStack)
+        contentView.addSubview(statusStack)
         bubbleContainer.addSubview(contentLabel)
         bubbleContainer.addSubview(thumbImageView)
         bubbleContainer.addSubview(videoBubbleView)
@@ -764,6 +789,7 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         bubbleContainer.addSubview(voiceBubbleView)
 
         timeHeaderHeightConstraint = timeHeaderLabel.heightAnchor.constraint(equalToConstant: 0)
+        selectCheckWidthConstraint = selectCheckView.widthAnchor.constraint(equalToConstant: 0)
         imageWidthConstraint = thumbImageView.widthAnchor.constraint(equalToConstant: 186)
         imageHeightConstraint = thumbImageView.heightAnchor.constraint(equalToConstant: 146)
         videoConstraints = [
@@ -794,13 +820,21 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             timeHeaderLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             timeHeaderHeightConstraint,
 
+            selectCheckView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 10),
+            selectCheckView.centerYAnchor.constraint(equalTo: avatarView.centerYAnchor),
+            selectCheckWidthConstraint,
+            selectCheckView.heightAnchor.constraint(equalToConstant: 22),
+
             avatarView.topAnchor.constraint(equalTo: timeHeaderLabel.bottomAnchor, constant: 6),
             avatarView.widthAnchor.constraint(equalToConstant: 36),
             avatarView.heightAnchor.constraint(equalToConstant: 36),
 
             senderLabel.topAnchor.constraint(equalTo: timeHeaderLabel.bottomAnchor, constant: 4),
 
-            bubbleContainer.topAnchor.constraint(equalTo: senderLabel.bottomAnchor, constant: 3),
+            bubbleTopStack.topAnchor.constraint(equalTo: senderLabel.bottomAnchor, constant: 3),
+            bubbleTopStack.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: 0.68),
+
+            bubbleContainer.topAnchor.constraint(equalTo: bubbleTopStack.bottomAnchor, constant: 2),
             bubbleContainer.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: 0.68),
 
             contentLabel.topAnchor.constraint(equalTo: bubbleContainer.topAnchor, constant: 9),
@@ -813,24 +847,31 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             thumbImageView.leadingAnchor.constraint(equalTo: bubbleContainer.leadingAnchor),
             thumbImageView.trailingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor),
 
-            statusLabel.topAnchor.constraint(equalTo: bubbleContainer.bottomAnchor, constant: 2),
-            statusLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
+            bubbleBottomStack.topAnchor.constraint(equalTo: bubbleContainer.bottomAnchor, constant: 4),
+            bubbleBottomStack.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: 0.68),
+
+            statusStack.topAnchor.constraint(equalTo: bubbleBottomStack.bottomAnchor, constant: 2),
+            statusStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
         ])
 
         // 己方消息约束（右对齐）
         outgoingConstraints = [
             avatarView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
             senderLabel.trailingAnchor.constraint(equalTo: avatarView.leadingAnchor, constant: -10),
+            bubbleTopStack.trailingAnchor.constraint(equalTo: avatarView.leadingAnchor, constant: -10),
             bubbleContainer.trailingAnchor.constraint(equalTo: avatarView.leadingAnchor, constant: -10),
-            statusLabel.trailingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor),
+            bubbleBottomStack.trailingAnchor.constraint(equalTo: avatarView.leadingAnchor, constant: -10),
+            statusStack.trailingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor),
         ]
 
-        // 对方消息约束（左对齐）
+        // 对方消息约束（左对齐，多选模式时自动跟随 selectCheckView 右移）
         incomingConstraints = [
-            avatarView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
+            avatarView.leadingAnchor.constraint(equalTo: selectCheckView.trailingAnchor, constant: 4),
             senderLabel.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 10),
+            bubbleTopStack.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 10),
             bubbleContainer.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 10),
-            statusLabel.leadingAnchor.constraint(equalTo: bubbleContainer.leadingAnchor),
+            bubbleBottomStack.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 10),
+            statusStack.leadingAnchor.constraint(equalTo: bubbleContainer.leadingAnchor),
         ]
     }
 
@@ -851,11 +892,31 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         uploadProgress: Int?,
         downloadProgress: Int?,
         isPlayingVoice: Bool,
+        isMultiSelecting: Bool,
+        isSelectedForMulti: Bool,
+        isHighlighted: Bool,
+        hostViewController: UIViewController?,
         kit: Kit
     ) {
         currentMsgId = message.messageId
         let isOutgoing = message.direction == .send
         let theme = kit.theme
+
+        // 回跳定位高亮闪烁背景
+        contentView.backgroundColor = isHighlighted
+            ? theme.primaryColor.withAlphaComponent(0.14)
+            : .clear
+
+        // 多选模式复选框
+        if isMultiSelecting {
+            selectCheckView.isHidden = false
+            selectCheckWidthConstraint.constant = 24
+            selectCheckView.image = UIImage(systemName: isSelectedForMulti ? "checkmark.circle.fill" : "circle")
+            selectCheckView.tintColor = isSelectedForMulti ? theme.primaryColor : theme.mutedColor
+        } else {
+            selectCheckView.isHidden = true
+            selectCheckWidthConstraint.constant = 0
+        }
 
         // 居中时间分组条（与微信一致：间隔 > 5 分钟才显示）
         if showTimeHeader && message.timestamp > 0 {
@@ -872,6 +933,22 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         NSLayoutConstraint.deactivate(outgoingConstraints)
         NSLayoutConstraint.deactivate(incomingConstraints)
         NSLayoutConstraint.activate(isOutgoing ? outgoingConstraints : incomingConstraints)
+
+        // 渲染气泡上方插槽（SlotIds.messageBubbleTop，如引用块，多渲染器有序叠加）
+        let slotCtx = SlotRenderContext(
+            conversationId: message.conversationId,
+            conversationType: message.conversationType,
+            message: message,
+            viewController: hostViewController,
+            kit: kit
+        )
+        bubbleTopStack.arrangedSubviews.forEach { bubbleTopStack.removeArrangedSubview($0); $0.removeFromSuperview() }
+        let topSlotViews = kit.renderSlotViews(for: SlotIds.messageBubbleTop, context: slotCtx)
+        bubbleTopStack.alignment = isOutgoing ? .trailing : .leading
+        for v in topSlotViews {
+            bubbleTopStack.addArrangedSubview(v)
+        }
+        bubbleTopStack.isHidden = topSlotViews.isEmpty
 
         let displaySender = isOutgoing ? (SdkBridge.shared.currentUserId ?? "我") : message.from
         avatarView.configure(name: displaySender, seed: displaySender, cornerRadius: 10, fontSize: 14)
@@ -1002,7 +1079,17 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             contentLabel.text = renderText(for: message)
         }
 
-        // 不再在每条气泡底部显示重复时间，仅展示发送中 / 发送失败状态
+        // 渲染气泡下方插槽（SlotIds.messageBubbleBottom，如 Reaction 胶囊、Thread 话题条、译文卡片，多渲染器有序叠加）
+        bubbleBottomStack.arrangedSubviews.forEach { bubbleBottomStack.removeArrangedSubview($0); $0.removeFromSuperview() }
+        let bottomSlotViews = kit.renderSlotViews(for: SlotIds.messageBubbleBottom, context: slotCtx)
+        bubbleBottomStack.alignment = isOutgoing ? .trailing : .leading
+        for v in bottomSlotViews {
+            bubbleBottomStack.addArrangedSubview(v)
+        }
+        bubbleBottomStack.isHidden = bottomSlotViews.isEmpty
+
+        // 渲染状态区（发送状态 + SlotIds.messageStatus 多渲染器叠加，如「已编辑」角标）
+        statusStack.arrangedSubviews.forEach { statusStack.removeArrangedSubview($0); $0.removeFromSuperview() }
         statusLabel.textColor = theme.mutedColor
         if isOutgoing {
             switch message.status {
@@ -1016,6 +1103,13 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         } else {
             statusLabel.text = nil
         }
+        if let txt = statusLabel.text, !txt.isEmpty {
+            statusStack.addArrangedSubview(statusLabel)
+        }
+        for v in kit.renderSlotViews(for: SlotIds.messageStatus, context: slotCtx) {
+            statusStack.addArrangedSubview(v)
+        }
+        statusStack.isHidden = statusStack.arrangedSubviews.isEmpty
     }
 
     static func hasValidLocalFile(_ path: String?) -> Bool {
@@ -1046,6 +1140,10 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         case .userCard:
             let name = message.card?.nickname ?? message.card?.userId ?? ""
             return "🪪 个人名片\n\(name)"
+        case .combine:
+            let title = message.combine?.title ?? "聊天记录"
+            let summary = message.combine?.summary ?? ""
+            return "📋 \(title)\(summary.isEmpty ? "" : "\n\(summary)")"
         }
     }
 
@@ -1085,6 +1183,22 @@ public final class ChatViewController: UIViewController {
     private var attachmentDownloadProgress: [String: Int] = [:]
     /// 当前正在播放的语音消息 ID（用于驱动三道声波律动动画）
     private var playingVoiceMessageId: String?
+    /// 是否处于多选模式
+    private var isMultiSelecting = false
+    /// 多选模式下已选中的消息 ID 集合
+    private var selectedMessageIds: Set<String> = []
+    /// 当前临时高亮定位的消息 ID（用于引用/置顶回跳动画）
+    private var highlightedMessageId: String?
+    /// 聊天页顶部横幅插槽容器（SlotIds.chatBanner，支持多渲染器有序叠加）
+    private let chatBannerStack = UIStackView()
+    /// 输入栏上方插槽容器（SlotIds.composerTop，如引用预览条）
+    private let composerTopStack = UIStackView()
+    /// 多选模式底部操作栏（逐条转发 / 合并转发 / 批量删除）
+    private let multiSelectBar = UIView()
+    private let multiForwardBtn = UIButton(type: .system)
+    private let multiCombineBtn = UIButton(type: .system)
+    private let multiDeleteBtn = UIButton(type: .system)
+    private var savedRightBarButtonItem: UIBarButtonItem?
     private lazy var collectionView: UICollectionView = {
         let layout = UICollectionViewFlowLayout()
         layout.scrollDirection = .vertical
@@ -1165,6 +1279,8 @@ public final class ChatViewController: UIViewController {
         setupLayout()
         configurePlusGrid()
         registerKeyboardObservers()
+        registerChatSlotObservers()
+        refreshSlotBars()
 
         // 点击消息区空白处收起键盘和加号面板
         let bgTap = UITapGestureRecognizer(target: self, action: #selector(dismissInput))
@@ -1175,6 +1291,7 @@ public final class ChatViewController: UIViewController {
         SdkBridge.shared.subscribeMessages(conversationId: conversationId) { [weak self] list in
             guard let self else { return }
             self.messages = list
+            self.refreshSlotBars()
             self.collectionView.reloadData()
             self.scrollToBottom(animated: false)
         }
@@ -1184,13 +1301,18 @@ public final class ChatViewController: UIViewController {
             self.collectionView.reloadData()
         }
 
-        // 加载历史消息并标记已读
+        // 加载历史消息、拉取置顶消息并标记已读
         Task { [weak self] in
             guard let self else { return }
             let ctx = self.kit.makeInternalCtx(flowName: PageIds.chat)
             _ = try? await self.kit.run(
                 Ops.messageLoadHistory,
                 MessageLoadHistoryInput(conversationId: self.conversationId, type: self.conversationType, limit: 20),
+                ctx: ctx
+            )
+            _ = try? await self.kit.run(
+                Ops.messageLoadPinned,
+                MessageLoadPinnedInput(conversationId: self.conversationId, type: self.conversationType),
                 ctx: ctx
             )
             try? await self.kit.run(
@@ -1286,8 +1408,59 @@ public final class ChatViewController: UIViewController {
         plusGridView.translatesAutoresizingMaskIntoConstraints = false
         plusGridView.isHidden = true
 
+        chatBannerStack.axis = .vertical
+        chatBannerStack.spacing = 0
+        chatBannerStack.translatesAutoresizingMaskIntoConstraints = false
+
+        composerTopStack.axis = .vertical
+        composerTopStack.spacing = 0
+        composerTopStack.translatesAutoresizingMaskIntoConstraints = false
+
+        // 多选模式底部工具栏（逐条转发 / 合并转发 / 批量删除）
+        multiSelectBar.backgroundColor = theme.surfaceColor
+        multiSelectBar.isHidden = true
+        multiSelectBar.translatesAutoresizingMaskIntoConstraints = false
+        let multiTopLine = UIView()
+        multiTopLine.backgroundColor = theme.lineColor
+        multiTopLine.translatesAutoresizingMaskIntoConstraints = false
+        multiSelectBar.addSubview(multiTopLine)
+
+        multiForwardBtn.setTitle("逐条转发", for: .normal)
+        multiForwardBtn.setTitleColor(theme.primaryColor, for: .normal)
+        multiForwardBtn.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+        multiForwardBtn.addTarget(self, action: #selector(didTapMultiForward), for: .touchUpInside)
+
+        multiCombineBtn.setTitle("合并转发", for: .normal)
+        multiCombineBtn.setTitleColor(theme.primaryColor, for: .normal)
+        multiCombineBtn.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+        multiCombineBtn.addTarget(self, action: #selector(didTapMultiCombine), for: .touchUpInside)
+
+        multiDeleteBtn.setTitle("删除", for: .normal)
+        multiDeleteBtn.setTitleColor(theme.badgeColor, for: .normal)
+        multiDeleteBtn.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+        multiDeleteBtn.addTarget(self, action: #selector(didTapMultiDelete), for: .touchUpInside)
+
+        let multiStack = UIStackView(arrangedSubviews: [multiForwardBtn, multiCombineBtn, multiDeleteBtn])
+        multiStack.axis = .horizontal
+        multiStack.distribution = .fillEqually
+        multiStack.translatesAutoresizingMaskIntoConstraints = false
+        multiSelectBar.addSubview(multiStack)
+        NSLayoutConstraint.activate([
+            multiTopLine.topAnchor.constraint(equalTo: multiSelectBar.topAnchor),
+            multiTopLine.leadingAnchor.constraint(equalTo: multiSelectBar.leadingAnchor),
+            multiTopLine.trailingAnchor.constraint(equalTo: multiSelectBar.trailingAnchor),
+            multiTopLine.heightAnchor.constraint(equalToConstant: 0.5),
+            multiStack.topAnchor.constraint(equalTo: multiSelectBar.topAnchor),
+            multiStack.bottomAnchor.constraint(equalTo: multiSelectBar.bottomAnchor),
+            multiStack.leadingAnchor.constraint(equalTo: multiSelectBar.leadingAnchor),
+            multiStack.trailingAnchor.constraint(equalTo: multiSelectBar.trailingAnchor),
+        ])
+
+        view.addSubview(chatBannerStack)
         view.addSubview(collectionView)
+        view.addSubview(composerTopStack)
         view.addSubview(inputBar)
+        view.addSubview(multiSelectBar)
         view.addSubview(plusGridView)
         inputBar.addSubview(voiceToggleBtn)
         inputBar.addSubview(inputTextView)
@@ -1301,10 +1474,23 @@ public final class ChatViewController: UIViewController {
         inputTextHeightConstraint = inputTextView.heightAnchor.constraint(equalToConstant: 38)
 
         NSLayoutConstraint.activate([
-            collectionView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            chatBannerStack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            chatBannerStack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            chatBannerStack.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+
+            collectionView.topAnchor.constraint(equalTo: chatBannerStack.bottomAnchor),
             collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            collectionView.bottomAnchor.constraint(equalTo: inputBar.topAnchor),
+            collectionView.bottomAnchor.constraint(equalTo: composerTopStack.topAnchor),
+
+            composerTopStack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            composerTopStack.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            composerTopStack.bottomAnchor.constraint(equalTo: inputBar.topAnchor),
+
+            multiSelectBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            multiSelectBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            multiSelectBar.topAnchor.constraint(equalTo: inputBar.topAnchor),
+            multiSelectBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
 
             topLine.topAnchor.constraint(equalTo: inputBar.topAnchor),
             topLine.leadingAnchor.constraint(equalTo: inputBar.leadingAnchor),
@@ -1357,7 +1543,201 @@ public final class ChatViewController: UIViewController {
         ])
     }
 
-    // MARK: - 键盘高度跟随
+    // MARK: - 键盘高度跟随与二期插槽/多选协调
+
+    private func registerChatSlotObservers() {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleRefreshChatUI(_:)),
+            name: EMKitChatNotifications.refreshUI,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleScrollToMessage(_:)),
+            name: EMKitChatNotifications.scrollToMessage,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleEnterMultiSelect(_:)),
+            name: EMKitChatNotifications.enterMultiSelect,
+            object: nil
+        )
+    }
+
+    @objc private func handleRefreshChatUI(_ note: Notification) {
+        if let convId = note.userInfo?["conversationId"] as? String, !convId.isEmpty, convId != conversationId {
+            return
+        }
+        refreshSlotBars()
+        collectionView.reloadData()
+    }
+
+    @objc private func handleScrollToMessage(_ note: Notification) {
+        if let convId = note.userInfo?["conversationId"] as? String, !convId.isEmpty, convId != conversationId {
+            return
+        }
+        guard let msgId = note.userInfo?["messageId"] as? String,
+              let idx = messages.firstIndex(where: { $0.messageId == msgId || $0.localId == msgId }) else {
+            EMToast.show("原消息不在当前已加载列表中", in: view)
+            return
+        }
+        highlightedMessageId = messages[idx].messageId
+        collectionView.reloadData()
+        collectionView.scrollToItem(at: IndexPath(item: idx, section: 0), at: .centeredVertically, animated: true)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard let self, idx < self.messages.count, self.highlightedMessageId == self.messages[idx].messageId else { return }
+            self.highlightedMessageId = nil
+            self.collectionView.reloadData()
+        }
+    }
+
+    @objc private func handleEnterMultiSelect(_ note: Notification) {
+        if let convId = note.userInfo?["conversationId"] as? String, !convId.isEmpty, convId != conversationId {
+            return
+        }
+        let initialId = note.userInfo?["messageId"] as? String
+        enterMultiSelectMode(initialMessageId: initialId)
+    }
+
+    /// 刷新聊天页级插槽（`chat.banner` 与 `composer.top`）
+    private func refreshSlotBars() {
+        let ctx = SlotRenderContext(
+            conversationId: conversationId,
+            conversationType: conversationType,
+            message: nil,
+            viewController: self,
+            kit: kit
+        )
+        chatBannerStack.arrangedSubviews.forEach { chatBannerStack.removeArrangedSubview($0); $0.removeFromSuperview() }
+        for v in kit.renderSlotViews(for: SlotIds.chatBanner, context: ctx) {
+            chatBannerStack.addArrangedSubview(v)
+        }
+        composerTopStack.arrangedSubviews.forEach { composerTopStack.removeArrangedSubview($0); $0.removeFromSuperview() }
+        for v in kit.renderSlotViews(for: SlotIds.composerTop, context: ctx) {
+            composerTopStack.addArrangedSubview(v)
+        }
+    }
+
+    /// 进入多选模式
+    private func enterMultiSelectMode(initialMessageId: String?) {
+        dismissInput()
+        isMultiSelecting = true
+        selectedMessageIds = []
+        if let initialMessageId { selectedMessageIds.insert(initialMessageId) }
+        savedRightBarButtonItem = navigationItem.rightBarButtonItem
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            title: "取消",
+            style: .plain,
+            target: self,
+            action: #selector(exitMultiSelectMode)
+        )
+        inputBar.isHidden = true
+        multiSelectBar.isHidden = false
+        updateMultiSelectBarState()
+        collectionView.reloadData()
+    }
+
+    /// 退出多选模式
+    @objc private func exitMultiSelectMode() {
+        isMultiSelecting = false
+        selectedMessageIds.removeAll()
+        if let saved = savedRightBarButtonItem {
+            navigationItem.rightBarButtonItem = saved
+            savedRightBarButtonItem = nil
+        }
+        inputBar.isHidden = false
+        multiSelectBar.isHidden = true
+        collectionView.reloadData()
+    }
+
+    private func updateMultiSelectBarState() {
+        let count = selectedMessageIds.count
+        let enabled = count > 0
+        multiForwardBtn.isEnabled = enabled
+        multiCombineBtn.isEnabled = enabled
+        multiDeleteBtn.isEnabled = enabled
+        multiForwardBtn.setTitle(enabled ? "逐条转发(\(count))" : "逐条转发", for: .normal)
+        multiCombineBtn.setTitle(enabled ? "合并转发(\(count))" : "合并转发", for: .normal)
+        multiDeleteBtn.setTitle(enabled ? "删除(\(count))" : "删除", for: .normal)
+    }
+
+    /// 按消息时间顺序返回当前多选的消息列表
+    private func selectedOrderedMessages() -> [Message] {
+        messages.filter { selectedMessageIds.contains($0.messageId) }
+    }
+
+    @objc private func didTapMultiForward() {
+        let picked = selectedOrderedMessages()
+        guard !picked.isEmpty else { return }
+        let picker = ForwardTargetViewController(kit: kit) { [weak self] targets in
+            guard let self else { return }
+            Task { @MainActor in
+                let ctx = self.kit.makeInternalCtx(flowName: FlowNames.messageForwardFlow)
+                do {
+                    _ = try await self.kit.run(
+                        Ops.messageForward,
+                        MessageForwardInput(messageIds: picked.map(\.messageId), targets: targets),
+                        ctx: ctx
+                    )
+                    self.exitMultiSelectMode()
+                    EMToast.show("已逐条转发 \(picked.count) 条消息", in: self.view)
+                } catch {
+                    EMToast.show("转发失败：\(error.localizedDescription)", in: self.view)
+                }
+            }
+        }
+        present(UINavigationController(rootViewController: picker), animated: true)
+    }
+
+    @objc private func didTapMultiCombine() {
+        let picked = selectedOrderedMessages()
+        guard !picked.isEmpty else { return }
+        let titleText = conversationType == .group
+            ? "\(displayName ?? "群聊")的聊天记录"
+            : "\(displayName ?? conversationId)的聊天记录"
+        let summaryLines = picked.prefix(4).map { "\($0.from)：\($0.previewText)" }.joined(separator: "\n")
+        let picker = ForwardTargetViewController(kit: kit) { [weak self] targets in
+            guard let self else { return }
+            Task { @MainActor in
+                let ctx = self.kit.makeInternalCtx(flowName: FlowNames.messageForwardCombineFlow)
+                do {
+                    _ = try await self.kit.run(
+                        Ops.messageForwardCombine,
+                        MessageForwardCombineInput(
+                            messageIds: picked.map(\.messageId),
+                            targets: targets,
+                            title: titleText,
+                            summary: summaryLines,
+                            compatibleText: "[聊天记录] 请升级客户端查看"
+                        ),
+                        ctx: ctx
+                    )
+                    self.exitMultiSelectMode()
+                    EMToast.show("已合并转发 \(picked.count) 条消息", in: self.view)
+                } catch {
+                    EMToast.show("合并转发失败：\(error.localizedDescription)", in: self.view)
+                }
+            }
+        }
+        present(UINavigationController(rootViewController: picker), animated: true)
+    }
+
+    @objc private func didTapMultiDelete() {
+        let ids = Array(selectedMessageIds)
+        guard !ids.isEmpty else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            let ctx = self.kit.makeInternalCtx(flowName: PageIds.chat)
+            for id in ids {
+                try? await self.kit.run(Ops.messageDelete, MessageDeleteInput(messageId: id), ctx: ctx)
+            }
+            self.exitMultiSelectMode()
+            EMToast.show("已删除 \(ids.count) 条消息", in: self.view)
+        }
+    }
 
     private func registerKeyboardObservers() {
         NotificationCenter.default.addObserver(
@@ -1682,6 +2062,17 @@ public final class ChatViewController: UIViewController {
     // MARK: - 单击预览 & 长按菜单
 
     private func handleTapMessage(_ msg: Message) {
+        // 多选模式下点击消息气泡直接切换勾选状态
+        if isMultiSelecting {
+            if selectedMessageIds.contains(msg.messageId) {
+                selectedMessageIds.remove(msg.messageId)
+            } else {
+                selectedMessageIds.insert(msg.messageId)
+            }
+            updateMultiSelectBarState()
+            collectionView.reloadData()
+            return
+        }
         switch msg.type {
         case .image:
             guard let att = msg.attachment else { return }
@@ -1710,6 +2101,20 @@ public final class ChatViewController: UIViewController {
             handleTapFileMessage(msg)
         case .video:
             handleTapVideoMessage(msg)
+        case .combine:
+            Task { [weak self] in
+                guard let self else { return }
+                let payload = MessageCombineTapPayload(messageId: msg.messageId)
+                let consumed = await self.kit.intents.emit(Intents.messageCombineTap, payload)
+                if !consumed {
+                    let detailVC = CombineDetailViewController(
+                        messageId: msg.messageId,
+                        title: msg.combine?.title ?? "聊天记录",
+                        kit: self.kit
+                    )
+                    self.navigationController?.pushViewController(detailVC, animated: true)
+                }
+            }
         case .text:
             break
         }
@@ -1841,9 +2246,15 @@ public final class ChatViewController: UIViewController {
     }
 
     private func presentMessageActions(for message: Message) {
-        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        // 1. 构造核心基础动作（复制、撤回、删除），由内置插件与外部插件通过 customizeMessageActions 扩展
+        var defaults: [KitAction] = []
         if message.type == .text, let text = message.text {
-            sheet.addAction(UIAlertAction(title: "复制", style: .default) { [weak self] _ in
+            defaults.append(KitAction(
+                id: MessageLongPressActions.copy,
+                label: "复制",
+                icon: "doc.on.doc",
+                placement: .menu
+            ) { [weak self] in
                 UIPasteboard.general.string = text
                 if let self {
                     EMToast.show("已复制到剪贴板", in: self.view)
@@ -1852,7 +2263,12 @@ public final class ChatViewController: UIViewController {
             })
         }
         if message.direction == .send {
-            sheet.addAction(UIAlertAction(title: "撤回", style: .default) { [weak self] _ in
+            defaults.append(KitAction(
+                id: MessageLongPressActions.recall,
+                label: "撤回",
+                icon: "arrow.uturn.backward",
+                placement: .menu
+            ) { [weak self] in
                 guard let self else { return }
                 Task {
                     let ctx = self.kit.makeInternalCtx(flowName: FlowNames.messageRecallFlow)
@@ -1864,10 +2280,13 @@ public final class ChatViewController: UIViewController {
                 }
             })
         }
-        sheet.addAction(UIAlertAction(title: "翻译", style: .default) { [weak self] _ in
-            self?.kit.emitFeatureUnavailable(FeatureIds.messageTranslate)
-        })
-        sheet.addAction(UIAlertAction(title: "删除", style: .destructive) { [weak self] _ in
+        defaults.append(KitAction(
+            id: MessageLongPressActions.delete,
+            label: "删除",
+            icon: "trash",
+            style: .destructive,
+            placement: .menu
+        ) { [weak self] in
             guard let self else { return }
             Task {
                 let ctx = self.kit.makeInternalCtx(flowName: PageIds.chat)
@@ -1878,6 +2297,23 @@ public final class ChatViewController: UIViewController {
                 )
             }
         })
+
+        let actionCtx = MessageActionContext(
+            conversationId: conversationId,
+            conversationType: conversationType,
+            message: message,
+            viewController: self,
+            kit: kit
+        )
+        let resolved = kit.resolveMessageActions(context: actionCtx, defaults: defaults)
+
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        for item in resolved {
+            let alertStyle: UIAlertAction.Style = (item.style == .destructive) ? .destructive : .default
+            sheet.addAction(UIAlertAction(title: item.label, style: alertStyle) { _ in
+                item.perform()
+            })
+        }
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
         present(sheet, animated: true)
     }
@@ -1935,13 +2371,18 @@ extension ChatViewController: UICollectionViewDataSource, UICollectionViewDelega
             uploadProgress: uploadPct,
             downloadProgress: attachmentDownloadProgress[msg.messageId],
             isPlayingVoice: playingVoiceMessageId == msg.messageId,
+            isMultiSelecting: isMultiSelecting,
+            isSelectedForMulti: selectedMessageIds.contains(msg.messageId),
+            isHighlighted: highlightedMessageId == msg.messageId,
+            hostViewController: self,
             kit: kit
         )
         cell.onTapBubble = { [weak self] in
             self?.handleTapMessage(msg)
         }
         cell.onLongPressBubble = { [weak self] in
-            self?.presentMessageActions(for: msg)
+            guard let self, !self.isMultiSelecting else { return }
+            self.presentMessageActions(for: msg)
         }
         return cell
     }

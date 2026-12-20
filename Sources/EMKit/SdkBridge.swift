@@ -63,7 +63,7 @@ public final class SdkBridge: NSObject {
     private(set) public var conversations: [Conversation] = []
 
     /// 消息窗口：conversationId → 消息列表（按 timestamp/messageId 升序）
-    private(set) public var messageWindows: [String: [Message]] = [:]
+    public internal(set) var messageWindows: [String: [Message]] = [:]
 
     /// 联系人列表
     private(set) public var contacts: [User] = []
@@ -83,6 +83,26 @@ public final class SdkBridge: NSObject {
     /// 用户资料缓存：userId → User
     private(set) public var userCache: [String: User] = [:]
 
+    // MARK: - 二期内存数据视图（置顶、Reaction、群话题、译文缓存）
+
+    /// 会话置顶消息表：conversationId → 置顶信息列表（按 pinnedAt 降序）
+    public internal(set) var pinnedMessages: [String: [PinnedMessageInfo]] = [:]
+
+    /// 消息表情回应缓存：messageId → ReactionItem 列表
+    public internal(set) var messageReactions: [String: [ReactionItem]] = [:]
+
+    /// 群话题列表缓存：groupId → ChatThreadInfo 列表
+    public internal(set) var threadsByGroup: [String: [ChatThreadInfo]] = [:]
+
+    /// 群话题索引：threadId → ChatThreadInfo
+    public internal(set) var threadsById: [String: ChatThreadInfo] = [:]
+
+    /// 消息译文缓存：messageId → TranslationResult
+    public internal(set) var translations: [String: TranslationResult] = [:]
+
+    /// 合并转发消息本地缓存（便于发送方或离线测试回放）：messageId → 子消息列表
+    public internal(set) var combineMessagesCache: [String: [Message]] = [:]
+
     // MARK: - 订阅列表
 
     private var conversationListeners: [([Conversation]) -> Void] = []
@@ -90,6 +110,8 @@ public final class SdkBridge: NSObject {
     private var contactListeners: [([User]) -> Void] = []
     private var contactRequestListeners: [([ContactRequest]) -> Void] = []
     private var groupListeners: [([Group]) -> Void] = []
+    var pinnedListeners: [String: [([PinnedMessageInfo]) -> Void]] = [:]
+    var threadListeners: [String: [([ChatThreadInfo]) -> Void]] = [:]
 
     /// 连接状态监听（兼容 E2E 测试及外部监听）
     public var connectionChangedListeners: [(ConnectionState) -> Void] = []
@@ -174,6 +196,8 @@ public final class SdkBridge: NSObject {
         EMClient.shared().contactManager?.add(contactDel, delegateQueue: nil)
         let groupDel: EMGroupManagerDelegate = self
         EMClient.shared().groupManager?.add(groupDel, delegateQueue: nil)
+        let threadDel: EMThreadManagerDelegate = self
+        EMClient.shared().threadManager?.add(threadDel, delegateQueue: nil)
     }
 
     public func unregisterDelegates() {
@@ -181,6 +205,7 @@ public final class SdkBridge: NSObject {
         EMClient.shared().chatManager?.remove(self)
         EMClient.shared().contactManager?.removeDelegate(self)
         EMClient.shared().groupManager?.removeDelegate(self)
+        EMClient.shared().threadManager?.remove(self)
         delegatesRegistered = false
     }
 
@@ -195,6 +220,12 @@ public final class SdkBridge: NSObject {
         groupMembers = [:]
         mutedConversationIds = []
         userCache = [:]
+        pinnedMessages = [:]
+        messageReactions = [:]
+        threadsByGroup = [:]
+        threadsById = [:]
+        translations = [:]
+        combineMessagesCache = [:]
         notifyConversationListeners()
         notifyContactListeners()
         notifyContactRequestListeners()
@@ -482,6 +513,19 @@ public final class SdkBridge: NSObject {
             if let nick = card.nickname { customExt["nickname"] = nick }
             if let avatar = card.avatarUrl { customExt["avatar"] = avatar }
             return EMCustomMessageBody(event: MessageTypeIds.userCard, customExt: customExt)
+        case .combine:
+            guard let combine = msg.combine else {
+                throw KitError.invalidState("合并转发消息缺少 combine 字段")
+            }
+            // 从 ext["combineMessageIds"] 读取原消息 ID 列表（以逗号分隔）
+            let rawIds = msg.ext["combineMessageIds"] ?? ""
+            let idList = rawIds.split(separator: ",").map(String.init).filter { !$0.isEmpty }
+            return EMCombineMessageBody(
+                title: combine.title,
+                summary: combine.summary,
+                compatibleText: combine.compatibleText ?? "[聊天记录] 请升级客户端查看",
+                messageIdList: idList
+            )
         }
     }
 
@@ -997,7 +1041,8 @@ public final class SdkBridge: NSObject {
         for l in conversationListeners { l(snapshot) }
     }
 
-    private func notifyMessageListeners(conversationId: String) {
+    /// 通知订阅指定会话消息窗口的监听者（供二期扩展文件复用）
+    func notifyMessageListeners(conversationId: String) {
         guard let listeners = messageWindowListeners[conversationId] else { return }
         let snapshot = messageWindows[conversationId] ?? []
         for l in listeners { l(snapshot) }
@@ -1093,7 +1138,17 @@ public final class SdkBridge: NSObject {
 
         var extMap: [String: String] = [:]
         if let ext = sdkMsg.ext as? [String: Any] {
-            for (k, v) in ext { extMap[k] = "\(v)" }
+            for (k, v) in ext {
+                if let str = v as? String {
+                    extMap[k] = str
+                } else if JSONSerialization.isValidJSONObject(v),
+                          let data = try? JSONSerialization.data(withJSONObject: v, options: [.sortedKeys]),
+                          let jsonStr = String(data: data, encoding: .utf8) {
+                    extMap[k] = jsonStr
+                } else {
+                    extMap[k] = "\(v)"
+                }
+            }
         }
 
         var msgType: MessageType = .text
@@ -1101,11 +1156,30 @@ public final class SdkBridge: NSObject {
         var attachment: Attachment? = nil
         var location: Location? = nil
         var card: UserCard? = nil
+        var combine: CombineBody? = nil
+        var translation: TranslationResult? = translations[sdkMsg.messageId]
 
         switch sdkMsg.body {
         case let b as EMTextMessageBody:
             msgType = .text
             text = b.text
+            if translation == nil, let transDict = b.translations, let first = transDict.first {
+                translation = TranslationResult(
+                    messageId: sdkMsg.messageId,
+                    languageCode: first.key,
+                    translatedText: first.value
+                )
+            }
+        case let b as EMCombineMessageBody:
+            msgType = .combine
+            combine = CombineBody(
+                title: b.title ?? "聊天记录",
+                summary: b.summary ?? "",
+                compatibleText: b.compatibleText,
+                remoteUrl: b.remotePath,
+                secret: b.secretKey,
+                localPath: b.localPath
+            )
         case let b as EMImageMessageBody:
             msgType = .image
             attachment = Attachment(
@@ -1179,6 +1253,35 @@ public final class SdkBridge: NSObject {
             text = ""
         }
 
+        // 解析引用扩展字段 ext["msgQuote"]
+        let quote = QuoteCodec.decode(from: sdkMsg.ext as? [String: Any])
+            ?? QuoteCodec.decode(fromStringExt: extMap)
+
+        // 解析编辑状态（SDK 5.2.0 在 body.operatorCount / operationTime 中维护）
+        let opCount = sdkMsg.body.operatorCount
+        let opTime = Int(sdkMsg.body.operationTime)
+        let isEdited: Bool? = (opCount > 0 || opTime > 0) ? true : nil
+        let editedAt: Int? = opTime > 0 ? opTime : nil
+
+        // 解析置顶状态
+        let isPinned: Bool? = (sdkMsg.pinnedInfo != nil) ? true : nil
+
+        // 解析 Reaction 列表（优先合并内存缓存）
+        let sdkReactions: [ReactionItem]? = sdkMsg.reactionList?.compactMap { r in
+            guard let name = r.reaction, !name.isEmpty else { return nil }
+            return ReactionItem(
+                reaction: name,
+                count: Int(r.count),
+                isAddedBySelf: r.isAddedBySelf,
+                userList: r.userList ?? []
+            )
+        }
+        let reactions = messageReactions[sdkMsg.messageId] ?? (sdkReactions?.isEmpty == false ? sdkReactions : nil)
+
+        // 解析群话题概览
+        let threadInfo: ChatThreadInfo? = sdkMsg.chatThread.map { threadFromSdk($0) }
+            ?? threadsById.values.first(where: { $0.messageId == sdkMsg.messageId })
+
         let ts = Int(sdkMsg.timestamp)
         let localTs = Int(sdkMsg.localTime)
         return Message(
@@ -1193,6 +1296,14 @@ public final class SdkBridge: NSObject {
             attachment: attachment,
             location: location,
             card: card,
+            combine: combine,
+            quote: quote,
+            isEdited: isEdited,
+            editedAt: editedAt,
+            isPinned: isPinned,
+            reactions: reactions,
+            threadInfo: threadInfo,
+            translation: translation,
             timestamp: ts,
             localTimestamp: localTs > 0 ? localTs : ts,
             status: status,
@@ -1293,6 +1404,52 @@ extension SdkBridge: EMChatManagerDelegate {
     }
 
     nonisolated public func messageStatusDidChange(_ aMessage: EMChatMessage, error aError: EMError?) {}
+
+    nonisolated public func onMessageContentChanged(_ message: EMChatMessage, operatorId: String, operationTime: UInt) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let newText = (message.body as? EMTextMessageBody)?.text ?? ""
+            self.applyMessageEdited(
+                conversationId: message.conversationId,
+                messageId: message.messageId,
+                text: newText,
+                editedAt: Int(operationTime)
+            )
+        }
+    }
+
+    nonisolated public func onMessagePinChanged(_ messageId: String, conversationId: String, operation pinOperation: EMMessagePinOperation, pinInfo: EMMessagePinInfo) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.applyMessagePinnedChanged(
+                conversationId: conversationId,
+                messageId: messageId,
+                pinned: pinOperation == .pin,
+                operatorId: pinInfo.operatorId,
+                timestamp: Int(pinInfo.pinTime)
+            )
+        }
+    }
+
+    nonisolated public func messageReactionDidChange(_ changes: [EMMessageReactionChange]) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            for change in changes {
+                guard let msgId = change.messageId, !msgId.isEmpty else { continue }
+                let convId = change.conversationId ?? ""
+                let items = (change.reactions ?? []).compactMap { r -> ReactionItem? in
+                    guard let name = r.reaction, !name.isEmpty else { return nil }
+                    return ReactionItem(
+                        reaction: name,
+                        count: Int(r.count),
+                        isAddedBySelf: r.isAddedBySelf,
+                        userList: r.userList ?? []
+                    )
+                }
+                self.applyMessageReactions(conversationId: convId, messageId: msgId, reactions: items)
+            }
+        }
+    }
 }
 
 // MARK: - EMConversationDelegate

@@ -27,8 +27,14 @@ private final class OpEntry<I: Sendable, O: Sendable>: AnyOpEntry {
 /// 全局消息气泡渲染闭包：返回 nil 表示回退到 kit 默认气泡渲染
 public typealias MessageBubbleRenderer = @MainActor (Message) -> UIView?
 
+/// 插槽渲染闭包：返回 nil 表示该渲染器在当前上下文不输出视图
+public typealias SlotRenderer = @MainActor (SlotRenderContext) -> UIView?
+
 /// 菜单/动作列表自定义扩展闭包
 public typealias ActionListCustomizer = @MainActor ([KitAction]) -> [KitAction]
+
+/// 上下文感知的消息长按菜单定制闭包（支持根据消息类型、方向、状态动态增删动作）
+public typealias MessageActionCustomizer = @MainActor (MessageActionContext, [KitAction]) -> [KitAction]
 
 /// 发消息前中间件：返回修改后的消息，返回 nil 表示取消发送
 public typealias BeforeSendMiddleware = @Sendable (Message) async throws -> Message?
@@ -38,6 +44,38 @@ public typealias AfterReceiveMiddleware = @Sendable (Message) async throws -> Me
 
 /// 宿主资料异步提供器：批量按 userIds 返回用户资料
 public typealias UserInfoProvider = @Sendable ([String]) async -> [User]
+
+/// 单个插槽渲染器条目（记录所有者与排序权重，支持同一插槽多个渲染器有序叠加）
+private struct SlotRendererEntry {
+    /// 注册所有者标识（内置插件 / 外部插件 / host）
+    let ownerId: String
+    /// 渲染优先级（数值越小越靠前）
+    let priority: Int
+    /// 自增注册序号（同优先级按注册顺序稳定排序）
+    let order: Int
+    /// 实际渲染闭包
+    let renderer: SlotRenderer
+}
+
+/// 消息长按菜单定制器条目
+private struct MessageActionCustomizerEntry {
+    /// 注册所有者标识
+    let ownerId: String
+    /// 定制闭包
+    let customizer: MessageActionCustomizer
+}
+
+/// 带所有者信息的消息中间件条目
+private struct BeforeSendMiddlewareEntry {
+    let ownerId: String
+    let middleware: BeforeSendMiddleware
+}
+
+/// 带所有者信息的收消息中间件条目
+private struct AfterReceiveMiddlewareEntry {
+    let ownerId: String
+    let middleware: AfterReceiveMiddleware
+}
 
 // MARK: - Kit 全局单例
 
@@ -75,12 +113,21 @@ public final class Kit {
     // 全局消息渲染器：messageType / customEvent → (ownerId, renderer)
     private var messageRenderers: [String: (ownerId: String, renderer: MessageBubbleRenderer)] = [:]
 
+    // 多渲染器插槽表：slotId → 有序渲染器条目列表（同一插槽多个渲染器有序叠加，不互相覆盖）
+    private var slotRenderers: [String: [SlotRendererEntry]] = [:]
+
+    // 插槽注册自增序号（用于同 priority 下的稳定排序）
+    private var slotOrderCounter: Int = 0
+
     // 动作列表自定义扩展：actionListId → 定制器列表
     private var actionCustomizers: [String: [ActionListCustomizer]] = [:]
 
+    // 上下文感知的消息长按菜单定制器列表
+    private var messageActionCustomizers: [MessageActionCustomizerEntry] = []
+
     // 消息中间件管道
-    private var beforeSendMiddlewares: [BeforeSendMiddleware] = []
-    private var afterReceiveMiddlewares: [AfterReceiveMiddleware] = []
+    private var beforeSendMiddlewares: [BeforeSendMiddlewareEntry] = []
+    private var afterReceiveMiddlewares: [AfterReceiveMiddlewareEntry] = []
 
     // 已安装插件列表
     private(set) public var installedPlugins: [any EmPlugin] = []
@@ -99,7 +146,10 @@ public final class Kit {
         flowEventListeners = []
         eventListeners = [:]
         messageRenderers = [:]
+        slotRenderers = [:]
+        slotOrderCounter = 0
         actionCustomizers = [:]
+        messageActionCustomizers = []
         beforeSendMiddlewares = []
         afterReceiveMiddlewares = []
         installedPlugins = []
@@ -303,11 +353,56 @@ public final class Kit {
         return nil
     }
 
+    // MARK: - 多渲染器有序叠加插槽系统（SlotIds）
+
+    /// 注册插槽渲染器（同一 `slotId` 支持多个渲染器按 `priority` 升序、注册顺序依次叠加，不会互相覆盖）
+    public func registerSlotRenderer(
+        for slotId: String,
+        ownerId: String = "host",
+        priority: Int = 100,
+        renderer: @escaping SlotRenderer
+    ) {
+        slotOrderCounter += 1
+        let entry = SlotRendererEntry(
+            ownerId: ownerId,
+            priority: priority,
+            order: slotOrderCounter,
+            renderer: renderer
+        )
+        var list = slotRenderers[slotId] ?? []
+        list.append(entry)
+        // 按 priority 升序，同 priority 保持先注册先渲染
+        list.sort { a, b in
+            if a.priority != b.priority { return a.priority < b.priority }
+            return a.order < b.order
+        }
+        slotRenderers[slotId] = list
+    }
+
+    /// 依次执行指定插槽的全部渲染器，返回所有非空视图数组（按顺序叠加展示）
+    public func renderSlotViews(for slotId: String, context: SlotRenderContext) -> [UIView] {
+        guard let entries = slotRenderers[slotId], !entries.isEmpty else { return [] }
+        return entries.compactMap { $0.renderer(context) }
+    }
+
+    /// 查询指定插槽当前注册的渲染器数量（便于调试与单元测试校验）
+    public func slotRendererCount(for slotId: String) -> Int {
+        slotRenderers[slotId]?.count ?? 0
+    }
+
     /// 注册菜单/动作列表自定义扩展点（传入默认项，返回最终列表）
     public func customizeActions(for listId: String, customizer: @escaping ActionListCustomizer) {
         var list = actionCustomizers[listId] ?? []
         list.append(customizer)
         actionCustomizers[listId] = list
+    }
+
+    /// 注册上下文感知的消息长按菜单定制器（可访问当前消息与视图控制器）
+    public func customizeMessageActions(
+        ownerId: String = "host",
+        customizer: @escaping MessageActionCustomizer
+    ) {
+        messageActionCustomizers.append(MessageActionCustomizerEntry(ownerId: ownerId, customizer: customizer))
     }
 
     /// 依次应用所有定制器生成最终可见动作列表
@@ -317,23 +412,31 @@ public final class Kit {
         return resolved.filter { $0.visible }
     }
 
+    /// 依次应用所有消息长按菜单定制器（先上下文定制器，再通用定制器）生成最终可见动作列表
+    public func resolveMessageActions(context: MessageActionContext, defaults: [KitAction]) -> [KitAction] {
+        let step1 = messageActionCustomizers.reduce(defaults) { current, entry in
+            entry.customizer(context, current)
+        }
+        return resolveActions(for: ActionListIds.messageLongPress, defaults: step1)
+    }
+
     // MARK: - 消息中间件管道
 
     /// 添加发送前中间件
-    public func addBeforeSendMiddleware(_ middleware: @escaping BeforeSendMiddleware) {
-        beforeSendMiddlewares.append(middleware)
+    public func addBeforeSendMiddleware(ownerId: String = "host", _ middleware: @escaping BeforeSendMiddleware) {
+        beforeSendMiddlewares.append(BeforeSendMiddlewareEntry(ownerId: ownerId, middleware: middleware))
     }
 
     /// 添加接收后中间件
-    public func addAfterReceiveMiddleware(_ middleware: @escaping AfterReceiveMiddleware) {
-        afterReceiveMiddlewares.append(middleware)
+    public func addAfterReceiveMiddleware(ownerId: String = "host", _ middleware: @escaping AfterReceiveMiddleware) {
+        afterReceiveMiddlewares.append(AfterReceiveMiddlewareEntry(ownerId: ownerId, middleware: middleware))
     }
 
     /// 运行发送前中间件链；返回 nil 表示取消发送
     func applyBeforeSendMiddlewares(_ message: Message) async throws -> Message? {
         var current = message
-        for mw in beforeSendMiddlewares {
-            guard let next = try await mw(current) else { return nil }
+        for entry in beforeSendMiddlewares {
+            guard let next = try await entry.middleware(current) else { return nil }
             current = next
         }
         return current
@@ -342,11 +445,48 @@ public final class Kit {
     /// 运行接收后中间件链；返回 nil 表示丢弃该消息
     func applyAfterReceiveMiddlewares(_ message: Message) async throws -> Message? {
         var current = message
-        for mw in afterReceiveMiddlewares {
-            guard let next = try await mw(current) else { return nil }
+        for entry in afterReceiveMiddlewares {
+            guard let next = try await entry.middleware(current) else { return nil }
             current = next
         }
         return current
+    }
+
+    /// 清理指定插件注册的插槽、消息动作与中间件（用于 `replaces` 替换旧插件时避免 UI 残留）
+    func purgeRegistrations(ownedBy ownerId: String) {
+        for (slotId, list) in slotRenderers {
+            let filtered = list.filter { $0.ownerId != ownerId }
+            if filtered.isEmpty {
+                slotRenderers.removeValue(forKey: slotId)
+            } else {
+                slotRenderers[slotId] = filtered
+            }
+        }
+        messageActionCustomizers.removeAll { $0.ownerId == ownerId }
+        beforeSendMiddlewares.removeAll { $0.ownerId == ownerId }
+        afterReceiveMiddlewares.removeAll { $0.ownerId == ownerId }
+        for (key, entry) in messageRenderers where entry.ownerId == ownerId {
+            messageRenderers.removeValue(forKey: key)
+        }
+    }
+
+    /// 查找当前应用顶层可见的 UIViewController（用于 Intent 处理器弹出或推入页面）
+    public func topViewController() -> UIViewController? {
+        let keyWindow = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }
+            .first { $0.isKeyWindow }
+        var vc = keyWindow?.rootViewController
+        while let presented = vc?.presentedViewController {
+            vc = presented
+        }
+        if let tab = vc as? UITabBarController {
+            vc = tab.selectedViewController
+        }
+        if let nav = vc as? UINavigationController {
+            return nav.visibleViewController ?? nav
+        }
+        return vc
     }
 
     // MARK: - 插件安装与生命周期
@@ -360,6 +500,11 @@ public final class Kit {
                 if !installedIds.contains(dep) {
                     throw KitError.pluginDependencyMissing(pluginId: plugin.id, required: dep)
                 }
+            }
+            // 若显式声明了 replaces，先清理被替换插件的插槽、动作与中间件
+            for replacedId in plugin.replaces {
+                purgeRegistrations(ownedBy: replacedId)
+                installedPlugins.removeAll { $0.id == replacedId }
             }
             let api = EmPluginAPI(kit: self, pluginId: plugin.id, replaces: Set(plugin.replaces))
             try plugin.install(api: api)

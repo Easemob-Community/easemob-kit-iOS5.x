@@ -60,9 +60,26 @@ public final class EmPluginAPI {
         kit.intercept(op, fn: fn)
     }
 
+    /// 覆盖操作实现（带插件归属与冲突检测，等价于 registerFromPlugin）
+    public func override<I: Sendable, O: Sendable>(
+        _ op: Op<I, O>,
+        impl: @escaping @Sendable (I, FlowContext) async throws -> O
+    ) throws {
+        try kit.registerFromPlugin(op, pluginId: pluginId, replaces: replaces, impl: impl)
+    }
+
     /// 注册消息渲染器（带冲突检测）
     public func registerMessageRenderer(for key: String, renderer: @escaping MessageBubbleRenderer) throws {
         try kit.registerMessageRenderer(for: key, ownerId: pluginId, replaces: replaces, renderer: renderer)
+    }
+
+    /// 注册多渲染器插槽（同一 `slotId` 多个插件可有序叠加，互不覆盖）
+    public func registerSlotRenderer(
+        for slotId: String,
+        priority: Int = 100,
+        renderer: @escaping SlotRenderer
+    ) {
+        kit.registerSlotRenderer(for: slotId, ownerId: pluginId, priority: priority, renderer: renderer)
     }
 
     /// 定制菜单/动作列表
@@ -70,14 +87,29 @@ public final class EmPluginAPI {
         kit.customizeActions(for: listId, customizer: customizer)
     }
 
+    /// 注册上下文感知的消息长按菜单定制器
+    public func customizeMessageActions(_ customizer: @escaping MessageActionCustomizer) {
+        kit.customizeMessageActions(ownerId: pluginId, customizer: customizer)
+    }
+
+    /// 绑定命名意图处理器
+    public func bindIntent<P: Sendable>(_ intent: Intent<P>, _ handler: @escaping @Sendable (P) async -> Void) {
+        kit.intents.bind(intent, handler)
+    }
+
+    /// 监听命名事件
+    public func onEvent<P>(_ eventName: String, listener: @escaping (P) -> Void) {
+        kit.onEvent(eventName, listener: listener)
+    }
+
     /// 添加发消息前中间件
     public func addBeforeSendMiddleware(_ middleware: @escaping BeforeSendMiddleware) {
-        kit.addBeforeSendMiddleware(middleware)
+        kit.addBeforeSendMiddleware(ownerId: pluginId, middleware)
     }
 
     /// 添加收消息后中间件
     public func addAfterReceiveMiddleware(_ middleware: @escaping AfterReceiveMiddleware) {
-        kit.addAfterReceiveMiddleware(middleware)
+        kit.addAfterReceiveMiddleware(ownerId: pluginId, middleware)
     }
 
     /// 发出事件

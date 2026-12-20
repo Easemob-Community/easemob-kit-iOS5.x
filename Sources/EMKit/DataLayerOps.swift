@@ -12,7 +12,7 @@ extension Kit {
         SdkBridge.shared.setup(config: config)
         registerDataLayerOps()
 
-        // 按规范顺序加载：内置插件 → 宿主插件
+        // 按规范顺序加载：一期内置插件 + 二期内置插件 → 宿主插件
         let builtins: [any EmPlugin] = [
             BuiltinCoreUIPlugin(),
             BuiltinLocationPlugin(),
@@ -20,6 +20,11 @@ extension Kit {
             BuiltinFilePlugin(),
             BuiltinMediaPlugin(),
             BuiltinVoicePlugin(),
+            BuiltinQuotePlugin(),
+            BuiltinEditPlugin(),
+            BuiltinPinPlugin(),
+            BuiltinForwardPlugin(),
+            BuiltinReportPlugin(),
         ]
         try? installPlugins(builtins)
         if !config.plugins.isEmpty {
@@ -41,6 +46,11 @@ extension Kit {
             BuiltinFilePlugin(),
             BuiltinMediaPlugin(),
             BuiltinVoicePlugin(),
+            BuiltinQuotePlugin(),
+            BuiltinEditPlugin(),
+            BuiltinPinPlugin(),
+            BuiltinForwardPlugin(),
+            BuiltinReportPlugin(),
         ]
         try installPlugins(builtins)
         if !config.plugins.isEmpty {
@@ -287,6 +297,129 @@ extension Kit {
                 groupId: input.groupId,
                 newOwnerId: input.newOwnerId
             )
+        }
+
+        // MARK: Phase 2 Message Ops（编辑、置顶、转发/合并转发、举报、表情回应、翻译）
+
+        register(Ops.messageEdit, ownerId: "kit") { input, _ in
+            let msg = try await SdkBridge.shared.editMessage(messageId: input.messageId, text: input.text)
+            return MessageEditOutput(message: msg)
+        }
+
+        register(Ops.messagePin, ownerId: "kit") { input, _ in
+            let info = try await SdkBridge.shared.pinMessage(messageId: input.messageId)
+            return MessagePinOutput(info: info)
+        }
+
+        register(Ops.messageUnpin, ownerId: "kit") { input, _ in
+            try await SdkBridge.shared.unpinMessage(messageId: input.messageId)
+        }
+
+        register(Ops.messageLoadPinned, ownerId: "kit") { input, _ in
+            let items = try await SdkBridge.shared.loadPinnedMessages(conversationId: input.conversationId)
+            return MessageLoadPinnedOutput(items: items)
+        }
+
+        register(Ops.messageForward, ownerId: "kit") { input, _ in
+            let msgs = try await SdkBridge.shared.forwardMessages(
+                messageIds: input.messageIds,
+                targets: input.targets
+            )
+            return MessageForwardOutput(messages: msgs)
+        }
+
+        register(Ops.messageForwardCombine, ownerId: "kit") { input, _ in
+            let msgs = try await SdkBridge.shared.forwardCombineMessages(
+                messageIds: input.messageIds,
+                targets: input.targets,
+                title: input.title,
+                summary: input.summary,
+                compatibleText: input.compatibleText
+            )
+            return MessageForwardCombineOutput(messages: msgs)
+        }
+
+        register(Ops.messageDownloadCombine, ownerId: "kit") { input, _ in
+            let msgs = try await SdkBridge.shared.downloadCombineMessage(messageId: input.messageId)
+            return MessageDownloadCombineOutput(messages: msgs)
+        }
+
+        register(Ops.messageReport, ownerId: "kit") { input, _ in
+            try await SdkBridge.shared.reportMessage(
+                messageId: input.messageId,
+                tag: input.tag,
+                reason: input.reason
+            )
+        }
+
+        register(Ops.messageReactionAdd, ownerId: "kit") { input, _ in
+            try await SdkBridge.shared.addReaction(messageId: input.messageId, reaction: input.reaction)
+        }
+
+        register(Ops.messageReactionRemove, ownerId: "kit") { input, _ in
+            try await SdkBridge.shared.removeReaction(messageId: input.messageId, reaction: input.reaction)
+        }
+
+        register(Ops.messageReactionList, ownerId: "kit") { input, _ in
+            let items = try await SdkBridge.shared.fetchReactionList(
+                messageIds: input.messageIds,
+                type: input.type,
+                groupId: input.groupId
+            )
+            return MessageReactionListOutput(items: items)
+        }
+
+        register(Ops.messageReactionDetail, ownerId: "kit") { input, _ in
+            try await SdkBridge.shared.fetchReactionDetail(
+                messageId: input.messageId,
+                reaction: input.reaction,
+                cursor: input.cursor,
+                limit: input.limit
+            )
+        }
+
+        register(Ops.messageTranslate, ownerId: "kit") { input, _ in
+            let result = try await SdkBridge.shared.translateMessage(
+                messageId: input.messageId,
+                targetLanguages: input.targetLanguages
+            )
+            return MessageTranslateOutput(result: result)
+        }
+
+        // MARK: Phase 2 Thread Ops（群话题）
+
+        register(Ops.threadCreate, ownerId: "kit") { input, _ in
+            let info = try await SdkBridge.shared.createThread(
+                groupId: input.groupId,
+                messageId: input.messageId,
+                name: input.name
+            )
+            return ThreadCreateOutput(thread: info)
+        }
+
+        register(Ops.threadLoadList, ownerId: "kit") { input, _ in
+            try await SdkBridge.shared.loadThreads(
+                groupId: input.groupId,
+                cursor: input.cursor,
+                limit: input.limit
+            )
+        }
+
+        register(Ops.threadFetchDetail, ownerId: "kit") { input, _ in
+            let info = try await SdkBridge.shared.fetchThreadDetail(threadId: input.threadId)
+            return ThreadFetchDetailOutput(thread: info)
+        }
+
+        register(Ops.threadUpdateName, ownerId: "kit") { input, _ in
+            try await SdkBridge.shared.updateThreadName(threadId: input.threadId, name: input.name)
+        }
+
+        register(Ops.threadLeave, ownerId: "kit") { input, _ in
+            try await SdkBridge.shared.leaveThread(threadId: input.threadId)
+        }
+
+        register(Ops.threadDestroy, ownerId: "kit") { input, _ in
+            try await SdkBridge.shared.destroyThread(threadId: input.threadId)
         }
     }
 

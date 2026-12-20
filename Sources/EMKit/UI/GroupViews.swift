@@ -606,8 +606,17 @@ public final class GroupInfoDetailViewController: UIViewController {
     }
 
     @objc private func didTapGroupTopics() {
-        // 后续期入口：群话题，触发 featureUnavailable 事件由宿主统一提示「下期见」
-        kit.emitFeatureUnavailable(FeatureIds.messageThread)
+        // 先发出 groupDetail.threadsTap 意图，若已安装 EMKitThread 插件则进入群话题列表，否则回退触发「下期见」
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let consumed = await self.kit.intents.emit(
+                Intents.groupDetailThreadsTap,
+                GroupDetailThreadsTapPayload(groupId: self.groupId)
+            )
+            if !consumed {
+                self.kit.emitFeatureUnavailable(FeatureIds.messageThread)
+            }
+        }
     }
 
     @objc private func didTapDangerAction() {

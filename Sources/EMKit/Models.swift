@@ -4,8 +4,8 @@ import UIKit
 
 /// EMKit 版本号常量
 public enum EMKitVersion {
-    /// 当前语义化版本（0.2.4：通讯录中文拼音 A–Z/# 分组与右侧索引条、群详情页对齐 Flutter 三段卡片）
-    public static let current = "0.2.4"
+    /// 当前语义化版本（0.3.0：二期全量能力——引用/编辑/置顶/转发多选/举报内置插件 + Reaction/Thread/Translate 独立 SPM 插件）
+    public static let current = "0.3.0"
 }
 
 // MARK: - Catalog 模型便利扩展
@@ -156,6 +156,40 @@ public extension Message {
         )
     }
 
+    /// 便捷构造合并转发消息（type = combine）
+    static func makeCombine(
+        messageId: String = UUID().uuidString,
+        conversationId: String,
+        conversationType: ConversationType,
+        from: String,
+        to: String,
+        combine: CombineBody,
+        timestamp: Int = Int(Date().timeIntervalSince1970 * 1000),
+        status: MessageStatus = .sending,
+        direction: MessageDirection = .send,
+        ext: [String: String] = [:]
+    ) -> Message {
+        Message(
+            messageId: messageId,
+            localId: messageId,
+            conversationId: conversationId,
+            conversationType: conversationType,
+            from: from,
+            to: to,
+            type: .combine,
+            text: nil,
+            attachment: nil,
+            location: nil,
+            card: nil,
+            combine: combine,
+            timestamp: timestamp,
+            localTimestamp: timestamp,
+            status: status,
+            direction: direction,
+            ext: ext
+        )
+    }
+
     /// 生成会话列表预览文案
     var previewText: String {
         switch type {
@@ -174,8 +208,143 @@ public extension Message {
             return "[位置] \(location?.name ?? location?.address ?? "")"
         case .userCard:
             return "[名片] \(card?.nickname ?? card?.userId ?? "")"
+        case .combine:
+            return "[聊天记录]"
         }
     }
+}
+
+// MARK: - 引用元数据编解码器（对齐六端 ext["msgQuote"] 契约）
+
+/// 负责 `QuoteRef` 与消息扩展字段 `ext["msgQuote"]` JSON 字符串之间的双向转换
+public enum QuoteCodec {
+    /// 扩展字段键名
+    public static let extKey = "msgQuote"
+
+    /// 将 `QuoteRef` 编码为 JSON 字符串（写入 `ext["msgQuote"]`）
+    public static func encode(_ quote: QuoteRef) -> String? {
+        // 同时写入 msgID 与 msgId 字段以兼容跨端旧/新约定
+        let dict: [String: Any] = [
+            "msgID": quote.msgId,
+            "msgId": quote.msgId,
+            "msgSender": quote.msgSender,
+            "msgType": quote.msgType.rawValue,
+            "msgPreview": quote.msgPreview,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys]) else {
+            return nil
+        }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// 从消息扩展字段字典中解析 `QuoteRef`（兼容 JSON 字符串与字典对象）
+    public static func decode(from ext: [String: Any]?) -> QuoteRef? {
+        guard let raw = ext?[extKey] else { return nil }
+        if let dict = raw as? [String: Any] {
+            return parseDict(dict)
+        }
+        if let jsonStr = raw as? String {
+            return decode(fromJsonString: jsonStr)
+        }
+        return nil
+    }
+
+    /// 从字符串映射的 `ext` 中解析 `QuoteRef`
+    public static func decode(fromStringExt ext: [String: String]) -> QuoteRef? {
+        guard let jsonStr = ext[extKey], !jsonStr.isEmpty else { return nil }
+        return decode(fromJsonString: jsonStr)
+    }
+
+    /// 从 JSON 字符串解析 `QuoteRef`
+    public static func decode(fromJsonString jsonStr: String) -> QuoteRef? {
+        guard let data = jsonStr.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        return parseDict(dict)
+    }
+
+    /// 解析字典为强类型 `QuoteRef`
+    private static func parseDict(_ dict: [String: Any]) -> QuoteRef? {
+        // 兼容 msgId 与 msgID 两种大小写键名
+        let msgId = (dict["msgId"] as? String) ?? (dict["msgID"] as? String) ?? ""
+        guard !msgId.isEmpty else { return nil }
+        let sender = (dict["msgSender"] as? String) ?? ""
+        let rawType = (dict["msgType"] as? String) ?? MessageType.text.rawValue
+        let msgType = MessageType(rawValue: rawType) ?? .text
+        let preview = (dict["msgPreview"] as? String) ?? ""
+        return QuoteRef(msgId: msgId, msgSender: sender, msgType: msgType, msgPreview: preview)
+    }
+}
+
+// MARK: - 插槽与消息动作上下文
+
+/// 传给所有 `SlotIds.*` 渲染器的上下文对象
+@MainActor
+public struct SlotRenderContext {
+    /// 当前会话 ID（可选）
+    public let conversationId: String
+    /// 当前会话类型
+    public let conversationType: ConversationType
+    /// 当前关联的消息（消息级插槽非空，聊天页级插槽如 chat.banner / composer.top 为 nil）
+    public let message: Message?
+    /// 当前承载页面的 UIViewController（可用于弹出子页面或弹窗）
+    public weak var viewController: UIViewController?
+    /// 当前 Kit 实例
+    public let kit: Kit
+
+    public init(
+        conversationId: String,
+        conversationType: ConversationType,
+        message: Message? = nil,
+        viewController: UIViewController? = nil,
+        kit: Kit = .shared
+    ) {
+        self.conversationId = conversationId
+        self.conversationType = conversationType
+        self.message = message
+        self.viewController = viewController
+        self.kit = kit
+    }
+}
+
+/// 传给消息长按菜单定制器的上下文对象
+@MainActor
+public struct MessageActionContext {
+    /// 当前会话 ID
+    public let conversationId: String
+    /// 当前会话类型
+    public let conversationType: ConversationType
+    /// 被长按的目标消息
+    public let message: Message
+    /// 当前聊天页控制器
+    public weak var viewController: UIViewController?
+    /// 当前 Kit 实例
+    public let kit: Kit
+
+    public init(
+        conversationId: String,
+        conversationType: ConversationType,
+        message: Message,
+        viewController: UIViewController? = nil,
+        kit: Kit = .shared
+    ) {
+        self.conversationId = conversationId
+        self.conversationType = conversationType
+        self.message = message
+        self.viewController = viewController
+        self.kit = kit
+    }
+}
+
+/// 聊天页与插件间的轻量 UI 协调通知名称（避免插件直接强引用聊天页私有方法）
+public enum EMKitChatNotifications {
+    /// 请求聊天页刷新顶部横幅、输入栏插槽与消息列表（userInfo: ["conversationId": String]）
+    public static let refreshUI = Notification.Name("EMKit.Chat.RefreshUI")
+    /// 请求聊天页滚动并高亮指定消息（userInfo: ["conversationId": String, "messageId": String]）
+    public static let scrollToMessage = Notification.Name("EMKit.Chat.ScrollToMessage")
+    /// 请求聊天页进入多选模式并预选某条消息（userInfo: ["conversationId": String, "messageId": String]）
+    public static let enterMultiSelect = Notification.Name("EMKit.Chat.EnterMultiSelect")
 }
 
 // MARK: - 统一动作模型（六端一致）

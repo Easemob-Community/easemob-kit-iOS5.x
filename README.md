@@ -1,6 +1,6 @@
 # EMKit — 环信 UIKit 5.x (iOS)
 
-**EMKit** 是面向第三方开发者的 **环信 IM 5.x 原生 iOS UIKit 组件库**（当前版本 `0.2.5`），基于纯 Swift 与 UIKit（消息列表采用 `UICollectionView`）从头自研，同时对外提供 SwiftUI 封装入口与插槽桥接。只需少量配置，即可在 iOS 应用中快速落地完整的单聊、群聊、会话列表、通讯录与好友申请体验。
+**EMKit** 是面向第三方开发者的 **环信 IM 5.x 原生 iOS UIKit 组件库**（当前版本 `0.3.0`），基于纯 Swift 与 UIKit（消息列表采用 `UICollectionView`）从头自研，同时对外提供 SwiftUI 封装入口与多渲染器插槽桥接。只需少量配置，即可在 iOS 应用中快速落地完整的单聊、群聊、会话列表、通讯录与好友申请，以及引用、编辑、置顶、多选转发/合并转发、举报、表情回应、群话题与消息翻译等二期进阶能力。
 
 ---
 
@@ -43,7 +43,9 @@ EMKit 遵循严格的单向依赖与分层边界：**`HyphenateChat 5.x SDK` →
 | **7 类常用消息与富媒体双进度** | 文字、纯净圆角图片、微信风三态视频气泡（自动抽帧封面 + 时长 + 环形下载进度 + 全屏 `AVPlayerViewController` 播放）、微信风声波律动语音气泡（弹性宽度 + 播放声波动画）、微信风文件卡片（发方「上传中/已上传」与收方「点击下载/下载中/已下载」双态 + 系统文档预览）、位置消息（支持自定义静态地图卡片渲染）、个人名片；全附件接入环信 SDK 实时上传/下载双进度 |
 | **通讯录与好友申请** | `ContactListViewController`：顶部搜索栏 +「新的朋友 / 我的群聊」固定入口；基于系统 `CFStringTransform(.toLatin)` + `stripDiacritics` 零依赖实现中文拼音 `A–Z / #` 分组与组内稳定排序（`ContactIndexHelper`）；右侧自定义竖排滑动索引条（支持点击与连续拖滑、翡翠绿 `#0E8A78` 圆底高亮与居中放大字母气泡）；真模糊搜索加好友（`AddContactViewController`）与好友申请审批（`ContactRequestListViewController`） |
 | **群组管理** | 多选好友建群（`CreateGroupViewController`）、我的群聊列表（`GroupListViewController`）、三段圆角卡片群详情页（`GroupInfoDetailViewController`，群主/成员自动切换解散/退群）、群成员列表（`GroupMemberListViewController`） |
-| **后续期扩展预留** | 话题、表情回应、翻译、消息置顶、编辑、举报、多选转发、快捷回复、音视频通话等入口已按设计稿保留；点击时统一发出 `EventNames.featureUnavailable` 事件，由宿主提示（例如弹窗提示“下期见”） |
+| **二期内置插件（5 个，默认加载且支持 `replaces`）** | `builtin.quote`（引用回复、输入栏引用预览条、气泡引用块与点击回跳高亮）、`builtin.edit`（己方文本编辑与「已编辑」标注）、`builtin.pin`（消息置顶/取消置顶、聊天页顶部 `chat.banner` 横幅与 `PinnedMessagesViewController`）、`builtin.forward`（单条转发、多选工具栏批量删除/逐条转发/合并转发、合并转发卡片与 `CombineDetailViewController` / `ForwardTargetViewController`）、`builtin.report`（消息举报与 `ReportMessageViewController`） |
+| **二期独立 SPM 外部插件（3 个，按需引入）** | `EMKitReaction`（`id: "plugin.reaction"`，快捷表情栏、气泡下方回应胶囊与成员详情弹窗）、`EMKitThread`（`id: "plugin.thread"`，群消息话题入口条、群详情「群话题」入口、`ThreadListViewController` 与 `ThreadChatViewController`）、`EMKitTranslate`（`id: "plugin.translate"`，支持 `translateProvider` 自定义接管与环信 SDK 默认翻译、气泡下方译文卡片与收起按钮） |
+| **后续期扩展预留** | 快捷回复、音视频通话、语音转文字等入口已按设计稿保留；点击时统一发出 `EventNames.featureUnavailable` 事件，由宿主提示（例如弹窗提示“下期见”） |
 
 ---
 

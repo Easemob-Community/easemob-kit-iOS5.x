@@ -485,13 +485,34 @@ public final class SdkBridge: NSObject {
         }
     }
 
+    /// 正在上传中的附件进度（trackingId/localId -> 0...100）
+    public private(set) var uploadProgress: [String: Int] = [:]
+    private var uploadProgressListeners: [([String: Int]) -> Void] = []
+
+    /// 订阅全附件发送上传进度变更
+    public func subscribeUploadProgress(_ listener: @escaping ([String: Int]) -> Void) {
+        uploadProgressListeners.append(listener)
+        listener(uploadProgress)
+    }
+
+    private func updateUploadProgress(id: String, percent: Int?) {
+        if let percent {
+            uploadProgress[id] = max(0, min(100, percent))
+        } else {
+            uploadProgress.removeValue(forKey: id)
+        }
+        let snapshot = uploadProgress
+        uploadProgressListeners.forEach { $0(snapshot) }
+    }
+
     public func sendSdkMessage(
         conversationId: String,
         from: String,
         to: String,
         body: EMMessageBody,
         ext: [String: String]?,
-        type: ConversationType
+        type: ConversationType,
+        trackingId: String? = nil
     ) async throws -> (sent: EMChatMessage, localId: String) {
         var sdkExt: [String: Any]? = nil
         if let ext, !ext.isEmpty {
@@ -502,15 +523,35 @@ public final class SdkBridge: NSObject {
         let msg = EMChatMessage(conversationID: conversationId, from: from, to: to, body: body, ext: sdkExt)
         msg.chatType = type == .group ? .groupChat : .chat
         let localId = msg.messageId
+        let progressKey = trackingId ?? localId
+        let hasAttachment = body is EMFileMessageBody
+        if hasAttachment {
+            updateUploadProgress(id: progressKey, percent: 0)
+        }
 
         return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<(EMChatMessage, String), Error>) in
-            EMClient.shared().chatManager?.send(msg, progress: nil) { sent, error in
-                if let error {
-                    cont.resume(throwing: SdkError(error))
-                } else {
-                    cont.resume(returning: (sent ?? msg, localId))
+            EMClient.shared().chatManager?.send(
+                msg,
+                progress: { progress in
+                    guard hasAttachment else { return }
+                    let pct = Int(progress)
+                    Task { @MainActor in
+                        self.updateUploadProgress(id: progressKey, percent: pct)
+                    }
+                },
+                completion: { sent, error in
+                    Task { @MainActor in
+                        if hasAttachment {
+                            self.updateUploadProgress(id: progressKey, percent: nil)
+                        }
+                    }
+                    if let error {
+                        cont.resume(throwing: SdkError(error))
+                    } else {
+                        cont.resume(returning: (sent ?? msg, localId))
+                    }
                 }
-            }
+            )
         }
     }
 

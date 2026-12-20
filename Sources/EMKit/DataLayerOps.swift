@@ -323,7 +323,8 @@ extension Kit {
                 to: to,
                 body: body,
                 ext: ext,
-                type: type
+                type: type,
+                trackingId: msg.localId
             )
 
             // 4. 构造服务端确认消息并保留拦截器修改后的 ext

@@ -4,8 +4,8 @@ import UIKit
 
 /// EMKit 版本号常量
 public enum EMKitVersion {
-    /// 当前语义化版本（0.2.2：全套微信风文件/图片/声波语音/视频气泡）
-    public static let current = "0.2.2"
+    /// 当前语义化版本（0.2.3：输入栏统一图标与多行底对齐、全附件上传/下载双进度、文件区分已上传/已下载）
+    public static let current = "0.2.3"
 }
 
 // MARK: - Catalog 模型便利扩展

@@ -234,22 +234,33 @@ final class EMFileBubbleView: UIView {
         fatalError("不支持 Storyboard 初始化")
     }
 
-    func configure(attachment: Attachment, isOutgoing: Bool, downloadProgress: Int?) {
+    func configure(attachment: Attachment, isOutgoing: Bool, uploadProgress: Int?, downloadProgress: Int?) {
         let fileName = attachment.fileName ?? "未知文件"
         nameLabel.text = fileName
         let sizeText = Self.formatSize(attachment.sizeBytes ?? 0)
         let hasLocal = MessageCollectionViewCell.hasValidLocalFile(attachment.localPath)
 
-        if let pct = downloadProgress {
-            metaLabel.text = "\(sizeText) · 下载中 \(pct)%"
-            progressBar.isHidden = false
-            progressBar.progress = Float(max(0, min(100, pct))) / 100.0
-        } else if isOutgoing || hasLocal {
-            metaLabel.text = "\(sizeText) · 已下载"
-            progressBar.isHidden = true
+        if isOutgoing {
+            if let pct = uploadProgress {
+                metaLabel.text = "\(sizeText) · 上传中 \(pct)%"
+                progressBar.isHidden = false
+                progressBar.progress = Float(max(0, min(100, pct))) / 100.0
+            } else {
+                metaLabel.text = "\(sizeText) · 已上传"
+                progressBar.isHidden = true
+            }
         } else {
-            metaLabel.text = "\(sizeText) · 点击下载"
-            progressBar.isHidden = true
+            if let pct = downloadProgress {
+                metaLabel.text = "\(sizeText) · 下载中 \(pct)%"
+                progressBar.isHidden = false
+                progressBar.progress = Float(max(0, min(100, pct))) / 100.0
+            } else if hasLocal {
+                metaLabel.text = "\(sizeText) · 已下载"
+                progressBar.isHidden = true
+            } else {
+                metaLabel.text = "\(sizeText) · 点击下载"
+                progressBar.isHidden = true
+            }
         }
 
         let ext = (fileName as NSString).pathExtension.lowercased()
@@ -413,15 +424,22 @@ final class EMVoiceBubbleView: UIView {
         fatalError("不支持 Storyboard 初始化")
     }
 
-    func configure(durationSec: Int, isOutgoing: Bool, textColor: UIColor, isPlaying: Bool, isDownloading: Bool) {
+    func configure(durationSec: Int, isOutgoing: Bool, textColor: UIColor, isPlaying: Bool, uploadProgress: Int?, downloadProgress: Int?) {
         let sec = max(1, durationSec)
-        durationLabel.text = isDownloading ? "下载中..." : "\(sec)\""
+        if let pct = uploadProgress {
+            durationLabel.text = "上传中 \(pct)%"
+        } else if let pct = downloadProgress {
+            durationLabel.text = "下载中 \(pct)%"
+        } else {
+            durationLabel.text = "\(sec)\""
+        }
         durationLabel.textColor = textColor
         waveView.configure(isOutgoing: isOutgoing, color: textColor, playing: isPlaying)
 
-        // 微信弹性宽度：基础 86pt，每秒增加 4pt，上限 206pt
+        // 微信弹性宽度：基础 86pt，每秒增加 4.5pt，上限 206pt
+        let isBusy = uploadProgress != nil || downloadProgress != nil
         let targetWidth = min(206, max(86, 82 + CGFloat(sec) * 4.5))
-        widthConstraint.constant = isDownloading ? 116 : targetWidth
+        widthConstraint.constant = isBusy ? 124 : targetWidth
 
         stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
         let spacer = UIView()
@@ -650,6 +668,7 @@ final class MessageCollectionViewCell: UICollectionViewCell {
     private let bubbleContainer = UIView()
     private let contentLabel = UILabel()
     private let thumbImageView = UIImageView()
+    private let imageProgressOverlay = UILabel()
     private let videoBubbleView = EMVideoBubbleView()
     private let fileBubbleView = EMFileBubbleView()
     private let voiceBubbleView = EMVoiceBubbleView()
@@ -706,6 +725,20 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         thumbImageView.layer.cornerRadius = 10
         thumbImageView.isHidden = true
         thumbImageView.translatesAutoresizingMaskIntoConstraints = false
+
+        imageProgressOverlay.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        imageProgressOverlay.textColor = .white
+        imageProgressOverlay.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+        imageProgressOverlay.textAlignment = .center
+        imageProgressOverlay.isHidden = true
+        imageProgressOverlay.translatesAutoresizingMaskIntoConstraints = false
+        thumbImageView.addSubview(imageProgressOverlay)
+        NSLayoutConstraint.activate([
+            imageProgressOverlay.topAnchor.constraint(equalTo: thumbImageView.topAnchor),
+            imageProgressOverlay.bottomAnchor.constraint(equalTo: thumbImageView.bottomAnchor),
+            imageProgressOverlay.leadingAnchor.constraint(equalTo: thumbImageView.leadingAnchor),
+            imageProgressOverlay.trailingAnchor.constraint(equalTo: thumbImageView.trailingAnchor),
+        ])
 
         videoBubbleView.isHidden = true
         videoBubbleView.translatesAutoresizingMaskIntoConstraints = false
@@ -815,6 +848,7 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         with message: Message,
         isGroup: Bool,
         showTimeHeader: Bool,
+        uploadProgress: Int?,
         downloadProgress: Int?,
         isPlayingVoice: Bool,
         kit: Kit
@@ -888,7 +922,7 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             ])
             customBubbleView = customView
         } else if message.type == .video, let att = message.attachment {
-            // 微信风格视频气泡：圆角封面 + 时长 + 发送方播放 / 接收方下载与实时进度
+            // 微信风格视频气泡：圆角封面 + 时长 + 发送方上传进度/播放 / 接收方下载与实时进度
             bubbleContainer.backgroundColor = .clear
             bubbleContainer.layer.borderWidth = 0
             contentLabel.isHidden = true
@@ -897,7 +931,7 @@ final class MessageCollectionViewCell: UICollectionViewCell {
 
             let hasLocalFile = Self.hasValidLocalFile(att.localPath)
             let state: VideoOverlayState
-            if let pct = downloadProgress {
+            if let pct = uploadProgress ?? downloadProgress {
                 state = .downloading(pct)
             } else if isOutgoing || hasLocalFile {
                 state = .readyToPlay
@@ -906,15 +940,15 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             }
             videoBubbleView.configure(attachment: att, state: state, cacheKey: message.messageId)
         } else if message.type == .file, let att = message.attachment {
-            // 微信风格文件卡片：白底卡片 + 文件名/大小/下载进度 + 右侧着色文档图标
+            // 微信风格文件卡片：白底卡片 + 文件名/大小/上传或下载进度 + 右侧着色文档图标
             bubbleContainer.backgroundColor = .clear
             bubbleContainer.layer.borderWidth = 0
             contentLabel.isHidden = true
             fileBubbleView.isHidden = false
             NSLayoutConstraint.activate(fileConstraints)
-            fileBubbleView.configure(attachment: att, isOutgoing: isOutgoing, downloadProgress: downloadProgress)
+            fileBubbleView.configure(attachment: att, isOutgoing: isOutgoing, uploadProgress: uploadProgress, downloadProgress: downloadProgress)
         } else if message.type == .voice, let att = message.attachment {
-            // 微信风格语音条：弹性宽度 + 播放时三道声波逐级律动动画
+            // 微信风格语音条：弹性宽度 + 播放时三道声波逐级律动动画 + 上传/下载进度
             contentLabel.isHidden = true
             voiceBubbleView.isHidden = false
             NSLayoutConstraint.activate(voiceConstraints)
@@ -925,10 +959,11 @@ final class MessageCollectionViewCell: UICollectionViewCell {
                 isOutgoing: isOutgoing,
                 textColor: txtColor,
                 isPlaying: isPlayingVoice,
-                isDownloading: downloadProgress != nil
+                uploadProgress: uploadProgress,
+                downloadProgress: downloadProgress
             )
         } else if message.type == .image, let att = message.attachment {
-            // 微信风格纯净圆角图片气泡（无外层绿框/白框）
+            // 微信风格纯净圆角图片气泡（无外层绿框/白框，带上传/下载进度蒙层）
             bubbleContainer.backgroundColor = .clear
             bubbleContainer.layer.borderWidth = 0
             thumbImageView.layer.cornerRadius = 12
@@ -937,6 +972,15 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             imageWidthConstraint.isActive = true
             imageHeightConstraint.isActive = true
             thumbImageView.backgroundColor = theme.softColor
+            if let pct = uploadProgress {
+                imageProgressOverlay.isHidden = false
+                imageProgressOverlay.text = "上传 \(pct)%"
+            } else if let pct = downloadProgress {
+                imageProgressOverlay.isHidden = false
+                imageProgressOverlay.text = "下载 \(pct)%"
+            } else {
+                imageProgressOverlay.isHidden = true
+            }
             let msgId = message.messageId
             Task { [weak self] in
                 let img = await EMImageCache.shared.load(urlString: att.thumbnailUrl ?? att.remoteUrl, localPath: att.localPath)
@@ -1035,7 +1079,9 @@ public final class ChatViewController: UIViewController {
     private let kit: Kit
 
     private var messages: [Message] = []
-    /// 正在下载中的附件进度（视频/文件/语音，messageId -> 0...100）
+    /// 正在上传中的附件进度（localId -> 0...100）
+    private var attachmentUploadProgress: [String: Int] = [:]
+    /// 正在下载中的附件进度（视频/文件/语音/图片，messageId -> 0...100）
     private var attachmentDownloadProgress: [String: Int] = [:]
     /// 当前正在播放的语音消息 ID（用于驱动三道声波律动动画）
     private var playingVoiceMessageId: String?
@@ -1058,7 +1104,9 @@ public final class ChatViewController: UIViewController {
 
     private let inputBar = UIView()
     private let voiceToggleBtn = UIButton(type: .system)
-    private let textField = UITextField()
+    private let inputTextView = UITextView()
+    private let placeholderLabel = UILabel()
+    private var inputTextHeightConstraint: NSLayoutConstraint!
     private let holdToTalkBtn = UIButton(type: .system)
     private let emojiBtn = UIButton(type: .system)
     private let plusButton = UIButton(type: .system)
@@ -1123,12 +1171,17 @@ public final class ChatViewController: UIViewController {
         bgTap.cancelsTouchesInView = false
         collectionView.addGestureRecognizer(bgTap)
 
-        // 订阅消息窗口
+        // 订阅消息窗口与全附件上传进度
         SdkBridge.shared.subscribeMessages(conversationId: conversationId) { [weak self] list in
             guard let self else { return }
             self.messages = list
             self.collectionView.reloadData()
             self.scrollToBottom(animated: false)
+        }
+        SdkBridge.shared.subscribeUploadProgress { [weak self] progressMap in
+            guard let self else { return }
+            self.attachmentUploadProgress = progressMap
+            self.collectionView.reloadData()
         }
 
         // 加载历史消息并标记已读
@@ -1169,27 +1222,33 @@ public final class ChatViewController: UIViewController {
         topLine.translatesAutoresizingMaskIntoConstraints = false
         inputBar.addSubview(topLine)
 
-        voiceToggleBtn.setImage(UIImage(systemName: "waveform.circle"), for: .normal)
+        // 统一 22pt 图标尺寸，确保语音、emoji、加号三个按钮视觉完全一致
+        let barIconConfig = UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
+
+        voiceToggleBtn.setImage(UIImage(systemName: "waveform.circle", withConfiguration: barIconConfig), for: .normal)
         voiceToggleBtn.tintColor = theme.incomingTextColor
         voiceToggleBtn.addTarget(self, action: #selector(toggleVoiceMode), for: .touchUpInside)
         voiceToggleBtn.translatesAutoresizingMaskIntoConstraints = false
 
-        textField.placeholder = "发消息..."
-        textField.font = .systemFont(ofSize: 15)
-        textField.textColor = theme.incomingTextColor
-        textField.backgroundColor = theme.backgroundColor
-        textField.layer.cornerRadius = 18
-        textField.layer.borderWidth = 0.5
-        textField.layer.borderColor = theme.lineColor.cgColor
-        textField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 14, height: 1))
-        textField.leftViewMode = .always
-        textField.rightView = UIView(frame: CGRect(x: 0, y: 0, width: 10, height: 1))
-        textField.rightViewMode = .always
-        textField.returnKeyType = .send
-        textField.delegate = self
-        textField.addTarget(self, action: #selector(textDidChange), for: .editingChanged)
-        textField.translatesAutoresizingMaskIntoConstraints = false
-        textField.accessibilityIdentifier = "chat_input_field"
+        // 自动撑高多行输入框（38pt 起，最多 4 行 104pt 后内部滚动）
+        inputTextView.font = .systemFont(ofSize: 15)
+        inputTextView.textColor = theme.incomingTextColor
+        inputTextView.backgroundColor = theme.backgroundColor
+        inputTextView.layer.cornerRadius = 18
+        inputTextView.layer.borderWidth = 0.5
+        inputTextView.layer.borderColor = theme.lineColor.cgColor
+        inputTextView.textContainerInset = UIEdgeInsets(top: 9, left: 10, bottom: 9, right: 10)
+        inputTextView.isScrollEnabled = false
+        inputTextView.returnKeyType = .send
+        inputTextView.delegate = self
+        inputTextView.translatesAutoresizingMaskIntoConstraints = false
+        inputTextView.accessibilityIdentifier = "chat_input_field"
+
+        placeholderLabel.text = "发消息..."
+        placeholderLabel.font = .systemFont(ofSize: 15)
+        placeholderLabel.textColor = theme.mutedColor
+        placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
+        inputTextView.addSubview(placeholderLabel)
 
         holdToTalkBtn.setTitle("按住 说话", for: .normal)
         holdToTalkBtn.setTitleColor(theme.incomingTextColor, for: .normal)
@@ -1203,12 +1262,12 @@ public final class ChatViewController: UIViewController {
         holdToTalkBtn.addTarget(self, action: #selector(finishRecording), for: [.touchUpInside, .touchUpOutside, .touchCancel])
         holdToTalkBtn.translatesAutoresizingMaskIntoConstraints = false
 
-        emojiBtn.setImage(UIImage(systemName: "face.smiling"), for: .normal)
+        emojiBtn.setImage(UIImage(systemName: "face.smiling", withConfiguration: barIconConfig), for: .normal)
         emojiBtn.tintColor = theme.incomingTextColor
         emojiBtn.addTarget(self, action: #selector(didTapEmoji), for: .touchUpInside)
         emojiBtn.translatesAutoresizingMaskIntoConstraints = false
 
-        plusButton.setImage(UIImage(systemName: "plus.circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)), for: .normal)
+        plusButton.setImage(UIImage(systemName: "plus.circle", withConfiguration: barIconConfig), for: .normal)
         plusButton.tintColor = theme.incomingTextColor
         plusButton.addTarget(self, action: #selector(togglePlusPanel), for: .touchUpInside)
         plusButton.translatesAutoresizingMaskIntoConstraints = false
@@ -1231,7 +1290,7 @@ public final class ChatViewController: UIViewController {
         view.addSubview(inputBar)
         view.addSubview(plusGridView)
         inputBar.addSubview(voiceToggleBtn)
-        inputBar.addSubview(textField)
+        inputBar.addSubview(inputTextView)
         inputBar.addSubview(holdToTalkBtn)
         inputBar.addSubview(emojiBtn)
         inputBar.addSubview(plusButton)
@@ -1239,6 +1298,7 @@ public final class ChatViewController: UIViewController {
 
         plusGridHeightConstraint = plusGridView.heightAnchor.constraint(equalToConstant: 0)
         bottomAnchorConstraint = plusGridView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
+        inputTextHeightConstraint = inputTextView.heightAnchor.constraint(equalToConstant: 38)
 
         NSLayoutConstraint.activate([
             collectionView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
@@ -1254,35 +1314,39 @@ public final class ChatViewController: UIViewController {
             inputBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             inputBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             inputBar.bottomAnchor.constraint(equalTo: plusGridView.topAnchor),
-            inputBar.heightAnchor.constraint(equalToConstant: 56),
 
+            // 多行撑高时：语音、emoji、加号、发送按钮全部稳稳底对齐（距离 inputBar 底部 12pt）
             voiceToggleBtn.leadingAnchor.constraint(equalTo: inputBar.leadingAnchor, constant: 10),
-            voiceToggleBtn.centerYAnchor.constraint(equalTo: inputBar.centerYAnchor),
+            voiceToggleBtn.bottomAnchor.constraint(equalTo: inputBar.bottomAnchor, constant: -12),
             voiceToggleBtn.widthAnchor.constraint(equalToConstant: 32),
             voiceToggleBtn.heightAnchor.constraint(equalToConstant: 32),
 
-            textField.leadingAnchor.constraint(equalTo: voiceToggleBtn.trailingAnchor, constant: 6),
-            textField.trailingAnchor.constraint(equalTo: emojiBtn.leadingAnchor, constant: -6),
-            textField.centerYAnchor.constraint(equalTo: inputBar.centerYAnchor),
-            textField.heightAnchor.constraint(equalToConstant: 38),
+            inputTextView.topAnchor.constraint(equalTo: inputBar.topAnchor, constant: 9),
+            inputTextView.bottomAnchor.constraint(equalTo: inputBar.bottomAnchor, constant: -9),
+            inputTextView.leadingAnchor.constraint(equalTo: voiceToggleBtn.trailingAnchor, constant: 6),
+            inputTextView.trailingAnchor.constraint(equalTo: emojiBtn.leadingAnchor, constant: -6),
+            inputTextHeightConstraint,
 
-            holdToTalkBtn.leadingAnchor.constraint(equalTo: textField.leadingAnchor),
-            holdToTalkBtn.trailingAnchor.constraint(equalTo: textField.trailingAnchor),
-            holdToTalkBtn.centerYAnchor.constraint(equalTo: textField.centerYAnchor),
+            placeholderLabel.leadingAnchor.constraint(equalTo: inputTextView.leadingAnchor, constant: 15),
+            placeholderLabel.topAnchor.constraint(equalTo: inputTextView.topAnchor, constant: 9),
+
+            holdToTalkBtn.leadingAnchor.constraint(equalTo: inputTextView.leadingAnchor),
+            holdToTalkBtn.trailingAnchor.constraint(equalTo: inputTextView.trailingAnchor),
+            holdToTalkBtn.bottomAnchor.constraint(equalTo: inputBar.bottomAnchor, constant: -9),
             holdToTalkBtn.heightAnchor.constraint(equalToConstant: 38),
 
-            emojiBtn.trailingAnchor.constraint(equalTo: plusButton.leadingAnchor, constant: -4),
-            emojiBtn.centerYAnchor.constraint(equalTo: inputBar.centerYAnchor),
+            emojiBtn.trailingAnchor.constraint(equalTo: plusButton.leadingAnchor, constant: -6),
+            emojiBtn.bottomAnchor.constraint(equalTo: inputBar.bottomAnchor, constant: -12),
             emojiBtn.widthAnchor.constraint(equalToConstant: 32),
             emojiBtn.heightAnchor.constraint(equalToConstant: 32),
 
             plusButton.trailingAnchor.constraint(equalTo: inputBar.trailingAnchor, constant: -10),
-            plusButton.centerYAnchor.constraint(equalTo: inputBar.centerYAnchor),
-            plusButton.widthAnchor.constraint(equalToConstant: 34),
-            plusButton.heightAnchor.constraint(equalToConstant: 34),
+            plusButton.bottomAnchor.constraint(equalTo: inputBar.bottomAnchor, constant: -12),
+            plusButton.widthAnchor.constraint(equalToConstant: 32),
+            plusButton.heightAnchor.constraint(equalToConstant: 32),
 
             sendButton.trailingAnchor.constraint(equalTo: inputBar.trailingAnchor, constant: -10),
-            sendButton.centerYAnchor.constraint(equalTo: inputBar.centerYAnchor),
+            sendButton.bottomAnchor.constraint(equalTo: inputBar.bottomAnchor, constant: -11),
             sendButton.widthAnchor.constraint(equalToConstant: 56),
             sendButton.heightAnchor.constraint(equalToConstant: 34),
 
@@ -1354,27 +1418,40 @@ public final class ChatViewController: UIViewController {
 
     // MARK: - 输入栏动作
 
-    @objc private func textDidChange() {
-        let hasText = !(textField.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    private func updateInputAppearance() {
+        let raw = inputTextView.text ?? ""
+        placeholderLabel.isHidden = !raw.isEmpty
+        let hasText = !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         sendButton.isHidden = !hasText
         plusButton.isHidden = hasText
+
+        // 自动计算多行高度（单行 38pt，最多 4 行 104pt，超出开启内部滚动）
+        let targetWidth = max(120, inputTextView.bounds.width)
+        let fitting = inputTextView.sizeThatFits(CGSize(width: targetWidth, height: .greatestFiniteMagnitude)).height
+        let clamped = min(104, max(38, ceil(fitting)))
+        inputTextView.isScrollEnabled = fitting > 104
+        if abs(inputTextHeightConstraint.constant - clamped) > 0.5 {
+            inputTextHeightConstraint.constant = clamped
+            view.layoutIfNeeded()
+        }
     }
 
     @objc private func toggleVoiceMode() {
         isVoiceMode.toggle()
+        let barIconConfig = UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
         if isVoiceMode {
             dismissInput()
-            voiceToggleBtn.setImage(UIImage(systemName: "keyboard"), for: .normal)
-            textField.isHidden = true
+            voiceToggleBtn.setImage(UIImage(systemName: "keyboard", withConfiguration: barIconConfig), for: .normal)
+            inputTextView.isHidden = true
             holdToTalkBtn.isHidden = false
             sendButton.isHidden = true
             plusButton.isHidden = false
         } else {
-            voiceToggleBtn.setImage(UIImage(systemName: "waveform.circle"), for: .normal)
-            textField.isHidden = false
+            voiceToggleBtn.setImage(UIImage(systemName: "waveform.circle", withConfiguration: barIconConfig), for: .normal)
+            inputTextView.isHidden = false
             holdToTalkBtn.isHidden = true
-            textDidChange()
-            textField.becomeFirstResponder()
+            updateInputAppearance()
+            inputTextView.becomeFirstResponder()
         }
     }
 
@@ -1384,8 +1461,8 @@ public final class ChatViewController: UIViewController {
         for item in emojis {
             sheet.addAction(UIAlertAction(title: item, style: .default) { [weak self] _ in
                 guard let self, let first = item.split(separator: " ").first else { return }
-                self.textField.text = (self.textField.text ?? "") + String(first)
-                self.textDidChange()
+                self.inputTextView.text = (self.inputTextView.text ?? "") + String(first)
+                self.updateInputAppearance()
             })
         }
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
@@ -1555,7 +1632,7 @@ public final class ChatViewController: UIViewController {
     @objc private func togglePlusPanel() {
         isPlusPanelVisible.toggle()
         if isPlusPanelVisible {
-            textField.resignFirstResponder()
+            inputTextView.resignFirstResponder()
             plusGridView.isHidden = false
             plusGridHeightConstraint.constant = 216
         } else {
@@ -1572,10 +1649,10 @@ public final class ChatViewController: UIViewController {
     }
 
     @objc private func didTapSend() {
-        let text = textField.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let text = inputTextView.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !text.isEmpty else { return }
-        textField.text = nil
-        textDidChange()
+        inputTextView.text = ""
+        updateInputAppearance()
         let from = SdkBridge.shared.currentUserId ?? ""
         let msg = Message.makeText(
             conversationId: conversationId,
@@ -1806,12 +1883,19 @@ public final class ChatViewController: UIViewController {
     }
 }
 
-// MARK: - UITextFieldDelegate / AVAudioPlayerDelegate / UIDocumentInteractionControllerDelegate
+// MARK: - UITextViewDelegate / AVAudioPlayerDelegate / UIDocumentInteractionControllerDelegate
 
-extension ChatViewController: UITextFieldDelegate, AVAudioPlayerDelegate, UIDocumentInteractionControllerDelegate {
-    public func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        didTapSend()
-        return false
+extension ChatViewController: UITextViewDelegate, AVAudioPlayerDelegate, UIDocumentInteractionControllerDelegate {
+    public func textViewDidChange(_ textView: UITextView) {
+        updateInputAppearance()
+    }
+
+    public func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        if text == "\n" {
+            didTapSend()
+            return false
+        }
+        return true
     }
 
     public nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
@@ -1843,10 +1927,12 @@ extension ChatViewController: UICollectionViewDataSource, UICollectionViewDelega
             let prev = messages[indexPath.item - 1]
             showTimeHeader = abs(msg.timestamp - prev.timestamp) >= 5 * 60 * 1000
         }
+        let uploadPct = attachmentUploadProgress[msg.localId] ?? attachmentUploadProgress[msg.messageId]
         cell.configure(
             with: msg,
             isGroup: conversationType == .group,
             showTimeHeader: showTimeHeader,
+            uploadProgress: uploadPct,
             downloadProgress: attachmentDownloadProgress[msg.messageId],
             isPlayingVoice: playingVoiceMessageId == msg.messageId,
             kit: kit

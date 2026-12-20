@@ -4,8 +4,8 @@ import UIKit
 
 /// EMKit 版本号常量
 public enum EMKitVersion {
-    /// 当前语义化版本（0.3.0：二期全量能力——引用/编辑/置顶/转发多选/举报内置插件 + Reaction/Thread/Translate 独立 SPM 插件）
-    public static let current = "0.3.0"
+    /// 当前语义化版本（0.3.1：修复环信 5.2.0 登录后缺少联系人与群组自动同步配置，补齐二期真实联网 E2E 测试套件）
+    public static let current = "0.3.1"
 }
 
 // MARK: - Catalog 模型便利扩展

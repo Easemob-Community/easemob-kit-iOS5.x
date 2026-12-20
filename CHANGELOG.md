@@ -2,6 +2,18 @@
 
 所有 `EMKit`（环信 UIKit 5.x iOS 端）的重要变更均记录在本文件中。
 
+## [0.3.1] - 2026-12-20
+
+- **修改人**：dujiepeng
+- **修改时间**：2026-12-20
+- **修改版本**：`0.3.1`
+- **修改内容**：
+  1. **修复环信 5.2.0 登录后默认仅同步会话导致群组与联系人为空的问题（`Sources/EMKit/SdkBridge.swift`、`demo/EasemobDemo/AppDelegate.swift`）**：
+     - 在初始化 `EMOptions` 时显式设置 `options.dataSyncType = [.conversations, .contacts, .joinedGroups]`，确保新设备首次登录后自动从服务端同步已加入群组与好友列表，解决 `getJoinedGroups()` 返回空数组的问题。
+  2. **新增二期真实联网 E2E 全量验收测试套件（`Tests/EMKitTests/Phase2RealE2ETests.swift`）**：
+     - 覆盖引用回复（`builtin.quote`）、消息编辑（`builtin.edit`）、消息置顶（`builtin.pin`）、多选与合并转发（`builtin.forward`）、消息举报（`builtin.report`）、表情回应（`EMKitReaction`）、消息翻译（`EMKitTranslate`）、群话题（`EMKitThread`）共 8 项二期真实联网端到端验收；
+     - 通过环境变量 `EMKIT_RUN_PHASE2_REAL_E2E=1` 显式开关控制，离线 CI 默认优雅 `XCTSkip` 不影响常规单测执行。
+
 ## [0.3.0] - 2026-12-20
 
 - **修改人**：dujiepeng

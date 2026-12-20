@@ -17,6 +17,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         let options = EMOptions(appkey: EasemobConfig.appKey)
         options.enableConsoleLog = true
         options.autoLoadConversations = true
+        // 环信 5.2.0 默认仅同步会话，显式开启联系人与已加入群组自动同步
+        options.dataSyncType = [.conversations, .contacts, .joinedGroups]
         EMClient.shared().initializeSDK(with: options)
 
         // 2. 注入 Kit 配置：Token 获取委托给 Demo 的 ChatService（请求 server-demo），并显式注入 3 个二期独立外部插件

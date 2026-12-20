@@ -143,6 +143,8 @@ public final class SdkBridge: NSObject {
         let options = EMOptions(appkey: appKey)
         options.enableConsoleLog = true
         options.autoLoadConversations = true
+        // 环信 5.2.0 默认仅同步会话，显式开启联系人与已加入群组自动同步
+        options.dataSyncType = [.conversations, .contacts, .joinedGroups]
         EMClient.shared().initializeSDK(with: options)
 
         // 登录前注册代理，避免遗漏连接状态与离线同步回调

@@ -293,6 +293,8 @@ public final class ContactListViewController: UIViewController {
     private var pendingRequestCount: Int = 0
     private var isDraggingIndexBar: Bool = false
     private var hideBubbleWorkItem: DispatchWorkItem?
+    /// 用户资料变更订阅令牌（用于在资料回填或修改后实时刷新通讯录头像与昵称）
+    private var userListenerToken: UUID?
 
     public init(kit: Kit = .shared) {
         self.kit = kit
@@ -397,6 +399,14 @@ public final class ContactListViewController: UIViewController {
             self?.allContacts = list
             self?.applyFilter()
         }
+        // 订阅用户资料缓存变更：当资料回填或修改时同步刷新通讯录分组与头像
+        userListenerToken = SdkBridge.shared.subscribeUsers { [weak self] users in
+            guard let self, !self.allContacts.isEmpty else { return }
+            self.allContacts = self.allContacts.map { existing in
+                users[existing.userId] ?? existing
+            }
+            self.applyFilter()
+        }
         SdkBridge.shared.subscribeContactRequests { [weak self] reqs in
             guard let self else { return }
             self.pendingRequestCount = reqs.filter { $0.status == .pending }.count
@@ -406,6 +416,14 @@ public final class ContactListViewController: UIViewController {
         }
 
         loadContacts()
+    }
+
+    deinit {
+        if let token = userListenerToken {
+            Task { @MainActor in
+                SdkBridge.shared.removeUserListener(token)
+            }
+        }
     }
 
     @objc private func handleRefresh() {

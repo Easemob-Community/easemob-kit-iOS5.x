@@ -31,7 +31,16 @@ final class EMImageCache {
                 return img
             }
         }
-        guard let urlString, !urlString.isEmpty, let url = URL(string: urlString) else { return nil }
+        guard let urlString, !urlString.isEmpty else { return nil }
+        // 兼容直接传入本地文件路径的头像或图片
+        if urlString.hasPrefix("/"), FileManager.default.fileExists(atPath: urlString) {
+            if let cached = image(for: urlString) { return cached }
+            if let img = UIImage(contentsOfFile: urlString) {
+                setImage(img, for: urlString)
+                return img
+            }
+        }
+        guard let url = URL(string: urlString) else { return nil }
         if let cached = image(for: urlString) { return cached }
         do {
             let (data, _) = try await URLSession.shared.data(from: url)

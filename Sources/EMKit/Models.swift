@@ -4,8 +4,8 @@ import UIKit
 
 /// EMKit 版本号常量
 public enum EMKitVersion {
-    /// 当前语义化版本（0.3.2：调整消息举报分层边界，清理 SDK 动态探测代码，Demo 层接管 Ops.messageReport 调用业务 AppServer）
-    public static let current = "0.3.2"
+    /// 当前语义化版本（0.3.3：补齐消息气泡/会话列表/通讯录真实头像与昵称实时渲染，并新增定制化文档实拍效果图）
+    public static let current = "0.3.3"
 }
 
 // MARK: - Catalog 模型便利扩展

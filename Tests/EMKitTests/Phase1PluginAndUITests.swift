@@ -186,6 +186,46 @@ final class Phase1PluginAndUITests: XCTestCase {
         XCTAssertEqual(FlowStepSpecs.groupCreateFlow.map(\.id), ["selectMembers", "fillInfo", "create", "openChat"])
         XCTAssertEqual(PageIds.conversationList, "conversationList")
         XCTAssertEqual(EventNames.featureUnavailable, "feature.unavailable")
-        XCTAssertEqual(EMKitVersion.current, "0.3.2")
+        XCTAssertEqual(EMKitVersion.current, "0.3.3")
+    }
+
+    /// 验证用户资料缓存订阅、幂等合并写入与批量缺失资料回填（含聊天页/会话/通讯录联动）
+    func testUserProfileUpsertSubscriptionAndBatchFetch() async throws {
+        var providerRequested: [[String]] = []
+        let config = KitConfig(
+            tokenProvider: { _ in ("token", "appkey") },
+            userInfoProvider: { userIds in
+                providerRequested.append(userIds)
+                return userIds.map { uid in
+                    User(
+                        userId: uid,
+                        nickname: uid == "u_alice" ? "林知夏" : "陈小明",
+                        avatarUrl: "https://example.com/\(uid).png"
+                    )
+                }
+            }
+        )
+        try Kit.shared.setupStrict(config: config)
+
+        // 1. 订阅用户资料缓存变更
+        var latestUsers: [String: User] = [:]
+        let token = SdkBridge.shared.subscribeUsers { map in
+            latestUsers = map
+        }
+        defer { SdkBridge.shared.removeUserListener(token) }
+
+        // 2. 批量拉取缺失资料并等待异步回填
+        SdkBridge.shared.ensureUserProfiles(for: ["u_alice", "u_bob"])
+        try await Task.sleep(nanoseconds: 200_000_000)
+
+        XCTAssertEqual(providerRequested.count, 1)
+        XCTAssertEqual(SdkBridge.shared.displayName(for: "u_alice"), "林知夏")
+        XCTAssertEqual(latestUsers["u_alice"]?.avatarUrl, "https://example.com/u_alice.png")
+        XCTAssertEqual(SdkBridge.shared.displayName(for: "u_unknown"), "u_unknown")
+
+        // 3. 局部字段更新幂等合并：仅更新昵称时保留已有头像 URL
+        SdkBridge.shared.upsertUsers([User(userId: "u_alice", nickname: "林知夏·产品", avatarUrl: nil)])
+        XCTAssertEqual(SdkBridge.shared.displayName(for: "u_alice"), "林知夏·产品")
+        XCTAssertEqual(SdkBridge.shared.user(for: "u_alice")?.avatarUrl, "https://example.com/u_alice.png")
     }
 }

@@ -48,7 +48,21 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
                 EMKitThreadPlugin(),
                 translatePlugin,
             ],
-            theme: .default
+            theme: .default,
+            userInfoProvider: { userIds in
+                var resolved: [User] = []
+                let selfProfile = ChatService.shared.profile
+                for uid in userIds {
+                    if let me = selfProfile, me.easemobUserId == uid {
+                        resolved.append(User(userId: uid, nickname: me.nickname ?? me.username, avatarUrl: me.avatarUrl))
+                        continue
+                    }
+                    if let matched = try? await ChatService.shared.searchUsers(keyword: uid).first(where: { $0.userId == uid }) {
+                        resolved.append(User(userId: uid, nickname: matched.nickname ?? matched.username, avatarUrl: matched.avatarUrl))
+                    }
+                }
+                return resolved
+            }
         )
         Kit.shared.setup(config: kitConfig)
 
@@ -559,6 +573,14 @@ final class DemoAuthViewController: UIViewController, UITextFieldDelegate {
                 guard let self else { return }
                 do {
                     try await Kit.shared.login(userId: saved.easemobUserId)
+                    // 同步当前用户资料写入 Kit 数据层，确保聊天页气泡头像与昵称实时展示
+                    SdkBridge.shared.upsertUsers([
+                        User(
+                            userId: saved.easemobUserId,
+                            nickname: saved.nickname ?? saved.username,
+                            avatarUrl: saved.avatarUrl
+                        )
+                    ])
                     self.onLoggedIn()
                 } catch {
                     ChatService.shared.clearSession()
@@ -909,10 +931,17 @@ final class DemoAuthViewController: UIViewController, UITextFieldDelegate {
                 do {
                     try await ChatService.shared.register(username: uid, password: pwd)
                     let res = try await ChatService.shared.login(username: uid, password: pwd, remember: true)
-                    if let nick, !nick.isEmpty {
-                        _ = try? await ChatService.shared.updateProfile(nickname: nick, signature: nil)
+                    var finalNickname = res.nickname ?? res.username
+                    var finalAvatar = res.avatarUrl
+                    if let nick, !nick.isEmpty,
+                       let updated = try? await ChatService.shared.updateProfile(nickname: nick, signature: nil) {
+                        finalNickname = updated.nickname ?? updated.username
+                        finalAvatar = updated.avatarUrl
                     }
                     try await Kit.shared.login(userId: res.easemobUserId)
+                    SdkBridge.shared.upsertUsers([
+                        User(userId: res.easemobUserId, nickname: finalNickname, avatarUrl: finalAvatar)
+                    ])
                     self.onLoggedIn()
                 } catch {
                     self.setBusy(false, message: "注册失败：\(error.localizedDescription)")
@@ -925,6 +954,13 @@ final class DemoAuthViewController: UIViewController, UITextFieldDelegate {
                 do {
                     let res = try await ChatService.shared.login(username: uid, password: pwd, remember: self.rememberSession)
                     try await Kit.shared.login(userId: res.easemobUserId)
+                    SdkBridge.shared.upsertUsers([
+                        User(
+                            userId: res.easemobUserId,
+                            nickname: res.nickname ?? res.username,
+                            avatarUrl: res.avatarUrl
+                        )
+                    ])
                     self.onLoggedIn()
                 } catch {
                     self.setBusy(false, message: "登录失败：\(error.localizedDescription)")
@@ -1013,6 +1049,14 @@ final class DemoProfileViewController: UIViewController, UITableViewDataSource, 
         Task { [weak self] in
             if let latest = try? await ChatService.shared.fetchMe() {
                 self?.profile = latest
+                // 拉取最新个人资料后同步回写 Kit 数据层，驱动消息气泡/会话/通讯录刷新
+                SdkBridge.shared.upsertUsers([
+                    User(
+                        userId: latest.easemobUserId,
+                        nickname: latest.nickname ?? latest.username,
+                        avatarUrl: latest.avatarUrl
+                    )
+                ])
                 self?.tableView.reloadData()
             }
         }
@@ -1139,6 +1183,14 @@ final class DemoProfileViewController: UIViewController, UITableViewDataSource, 
                         signature: isNickname ? nil : value
                     ) {
                         self.profile = updated
+                        // 保存个人昵称/头像后立即同步写入 Kit 数据层，实时刷新聊天页/会话列表/通讯录
+                        SdkBridge.shared.upsertUsers([
+                            User(
+                                userId: updated.easemobUserId,
+                                nickname: updated.nickname ?? updated.username,
+                                avatarUrl: updated.avatarUrl
+                            )
+                        ])
                         self.tableView.reloadData()
                     }
                 }

@@ -111,17 +111,27 @@ final class ConversationCell: UITableViewCell {
     }
 
     func configure(with conv: Conversation, theme: EMKitTheme) {
-        let displayName = conv.name ?? conv.conversationId
+        // 单聊优先读取最新用户资料缓存，确保头像与昵称实时同步
+        let cachedUser = conv.type == .single ? SdkBridge.shared.user(for: conv.conversationId) : nil
+        let resolvedName: String
+        if let cachedNick = cachedUser?.nickname?.trimmingCharacters(in: .whitespacesAndNewlines), !cachedNick.isEmpty {
+            resolvedName = cachedNick
+        } else if let convName = conv.name?.trimmingCharacters(in: .whitespacesAndNewlines), !convName.isEmpty {
+            resolvedName = convName
+        } else {
+            resolvedName = conv.conversationId
+        }
+        let resolvedAvatar = (cachedUser?.avatarUrl?.isEmpty == false) ? cachedUser?.avatarUrl : conv.avatarUrl
         avatarView.configure(
-            name: displayName,
+            name: resolvedName,
             seed: conv.conversationId,
-            avatarUrl: conv.avatarUrl,
+            avatarUrl: resolvedAvatar,
             isGroup: conv.type == .group,
             cornerRadius: 13,
             fontSize: 17
         )
 
-        titleLabel.text = displayName
+        titleLabel.text = resolvedName
         titleLabel.textColor = theme.incomingTextColor
         pinIcon.tintColor = theme.primaryColor
         pinIcon.isHidden = !conv.isPinned
@@ -173,6 +183,8 @@ public final class ConversationListViewController: UIViewController {
     private var allConversations: [Conversation] = []
     private var filteredConversations: [Conversation] = []
     private var searchKeyword: String = ""
+    /// 用户资料变更订阅令牌（用于在资料回填或修改后实时刷新会话头像与昵称）
+    private var userListenerToken: UUID?
 
     /// 自定义点击会话回调（不设置时默认推入 `ChatViewController`）
     public var onSelectConversation: ((Conversation) -> Void)?
@@ -261,8 +273,20 @@ public final class ConversationListViewController: UIViewController {
             self.navigationController?.tabBarItem.badgeValue = totalUnread > 0 ? (totalUnread > 99 ? "99+" : "\(totalUnread)") : nil
             self.navigationController?.tabBarItem.badgeColor = self.kit.theme.badgeColor
         }
+        // 订阅用户资料缓存变更，资料回填或修改时立即刷新会话列表
+        userListenerToken = SdkBridge.shared.subscribeUsers { [weak self] _ in
+            self?.tableView.reloadData()
+        }
 
         loadConversations()
+    }
+
+    deinit {
+        if let token = userListenerToken {
+            Task { @MainActor in
+                SdkBridge.shared.removeUserListener(token)
+            }
+        }
     }
 
     @objc private func handleRefresh() {
@@ -342,7 +366,9 @@ extension ConversationListViewController: UITableViewDataSource, UITableViewDele
             onSelectConversation(conv)
             return
         }
-        let chatVC = ChatViewController(conversationId: conv.conversationId, conversationType: conv.type, displayName: conv.name, kit: kit)
+        let cachedNick = conv.type == .single ? SdkBridge.shared.user(for: conv.conversationId)?.nickname : nil
+        let targetName = (cachedNick?.isEmpty == false ? cachedNick : conv.name)
+        let chatVC = ChatViewController(conversationId: conv.conversationId, conversationType: conv.type, displayName: targetName, kit: kit)
         chatVC.hidesBottomBarWhenPushed = true
         navigationController?.pushViewController(chatVC, animated: true)
     }

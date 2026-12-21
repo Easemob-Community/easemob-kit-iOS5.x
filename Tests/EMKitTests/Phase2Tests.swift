@@ -24,7 +24,7 @@ final class Phase2Tests: XCTestCase {
     // MARK: - 1. 模型、版本号与 QuoteCodec 编解码
 
     func testVersionAndCombinePreviewAndQuoteCodec() {
-        XCTAssertEqual(EMKitVersion.current, "0.3.2")
+        XCTAssertEqual(EMKitVersion.current, "0.3.3")
 
         // 合并转发消息构造与摘要
         let combine = CombineBody(

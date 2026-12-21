@@ -2,6 +2,27 @@
 
 所有 `EMKit`（环信 UIKit 5.x iOS 端）的重要变更均记录在本文件中。
 
+## [0.3.3] - 2026-12-21
+
+- **修改人**：dujiepeng
+- **修改时间**：2026-12-21
+- **修改版本**：`0.3.3`
+- **修改内容**：
+  1. **补齐消息气泡/会话列表/通讯录真实头像与昵称实时渲染（`Sources/EMKit/SdkBridge.swift`、`Sources/EMKit/UI/ChatViewController.swift`、`Sources/EMKit/UI/ConversationListViewController.swift`、`Sources/EMKit/UI/ContactViews.swift`、`Sources/EMKit/UI/EMKitUIHelpers.swift`）**：
+     - `SdkBridge` 新增 `subscribeUsers(_:)` / `removeUserListener(_:)`、`user(for:)`、`displayName(for:)` 与 `ensureUserProfiles(for:force:)`，自动收集缺失资料的 `userId`（含当前登录用户）并按「SDK 本地缓存 → 宿主 `userInfoProvider` → 环信 SDK `userInfoManager.fetchUserInfo(byId:)`」链路批量回填数据层；
+     - 升级 `upsertUsers(_:)` 实现按 `userId` 字段幂等合并写入，并联动刷新 `contacts`、单聊 `conversations`、`contactRequests` 与所有用户资料订阅页面；
+     - `ChatViewController` / `MessageCollectionViewCell` 改为按发送者 `userId` 从数据层实时查询 `avatarUrl` 与非空 `nickname`（回退 `userId`，头像加载失败回退首字），进入聊天页与消息列表更新时自动补齐资料，并在资料更新时实时刷新单聊标题与气泡头像/昵称；
+     - 修复 `ChatViewController` 与 `MessageCollectionViewCell` 中空插槽 `UIStackView`（`chatBannerStack`、`composerTopStack`、`bubbleTopStack`、`bubbleBottomStack`、`statusStack`）未归零高度导致列表塌陷或气泡垂直间距异常的问题，同时为 `scrollToBottom` 增加 `bounds.height > 0` 防护；
+     - `EMImageCache` 兼容本地文件路径头像与图片加载。
+  2. **Demo 个人资料与用户资料提供器同步接入（`demo/EasemobDemo/AppDelegate.swift`）**：
+     - `KitConfig` 注入 `userInfoProvider` 兜底补全对端昵称与头像；
+     - 登录成功、自动登录恢复以及「我的」页面拉取/保存个人昵称与头像时，同步调用 `SdkBridge.shared.upsertUsers` 写回 Kit 数据层，确保聊天页、会话列表与通讯录即时更新。
+  3. **补充定制化实拍效果图与文档对比展示（`docs/images/custom/`、`docs/customization.md`）**：
+     - 新增 4 张 iOS 模拟器实拍定制效果图：`custom_01_theme_brand.png`（品牌深海蓝 `#2563EB` + 圆角 14）、`custom_02_plus_actions.png`（加号面板隐藏音视频并追加「发送订单」）、`custom_03_slots.png`（顶部业务横幅 + 气泡底部业务标签插槽）、`custom_04_custom_renderer.png`（位置静态地图卡片收发双方向全局渲染）；
+     - 更新 `docs/customization.md` 在对应章节嵌入默认与定制效果并排对比表格。
+  4. **版本号迭代与单元测试补齐（`Sources/EMKit/Models.swift`、`Tests/EMKitTests/`）**：
+     - 迭代 `EMKitVersion.current` 至 `0.3.3`，新增 `testUserProfileUpsertSubscriptionAndBatchFetch` 覆盖资料订阅、幂等合并与批量回填，全部单元测试与 Demo 编译验证通过。
+
 ## [0.3.2] - 2026-12-21
 
 - **修改人**：dujiepeng

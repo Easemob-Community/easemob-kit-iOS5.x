@@ -83,6 +83,12 @@ public final class SdkBridge: NSObject {
     /// 用户资料缓存：userId → User
     private(set) public var userCache: [String: User] = [:]
 
+    /// 正在批量拉取用户资料中的 userId 集合（防止重复并发请求）
+    private var inFlightProfileUserIds: Set<String> = []
+
+    /// 已完成一次远端资料拉取尝试的 userId 集合（登出/切号清空，避免无资料用户反复轮询）
+    private var attemptedProfileUserIds: Set<String> = []
+
     // MARK: - 二期内存数据视图（置顶、Reaction、群话题、译文缓存）
 
     /// 会话置顶消息表：conversationId → 置顶信息列表（按 pinnedAt 降序）
@@ -110,6 +116,8 @@ public final class SdkBridge: NSObject {
     private var contactListeners: [([User]) -> Void] = []
     private var contactRequestListeners: [([ContactRequest]) -> Void] = []
     private var groupListeners: [([Group]) -> Void] = []
+    /// 用户资料缓存变更监听表（按 UUID 标识，支持页面销毁时主动退订）
+    private var userListeners: [UUID: ([String: User]) -> Void] = [:]
     var pinnedListeners: [String: [([PinnedMessageInfo]) -> Void]] = [:]
     var threadListeners: [String: [([ChatThreadInfo]) -> Void]] = [:]
 
@@ -222,6 +230,8 @@ public final class SdkBridge: NSObject {
         groupMembers = [:]
         mutedConversationIds = []
         userCache = [:]
+        inFlightProfileUserIds = []
+        attemptedProfileUserIds = []
         pinnedMessages = [:]
         messageReactions = [:]
         threadsByGroup = [:]
@@ -232,18 +242,180 @@ public final class SdkBridge: NSObject {
         notifyContactListeners()
         notifyContactRequestListeners()
         notifyGroupListeners()
+        notifyUserListeners()
     }
 
-    /// 允许宿主主动向数据层补充用户资料（按 userId 幂等写入）
+    /// 按 userId 查询内存缓存中的用户资料
+    public func user(for userId: String) -> User? {
+        userCache[userId]
+    }
+
+    /// 获取用户展示名称：优先取非空 nickname，回退 userId
+    public func displayName(for userId: String) -> String {
+        if let nick = userCache[userId]?.nickname?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !nick.isEmpty {
+            return nick
+        }
+        return userId
+    }
+
+    /// 允许宿主主动向数据层补充用户资料（按 userId 幂等合并写入，并联动刷新会话/联系人/好友申请/聊天页）
     public func upsertUsers(_ users: [User]) {
-        for user in users {
-            userCache[user.userId] = user
+        guard !users.isEmpty else { return }
+        // 1. 按 userId 幂等合并写入 userCache（新字段非空时覆盖，为 nil 时保留旧缓存）
+        for user in users where !user.userId.isEmpty {
+            let existing = userCache[user.userId]
+            let mergedNickname: String?
+            if let newNick = user.nickname {
+                let trimmed = newNick.trimmingCharacters(in: .whitespacesAndNewlines)
+                mergedNickname = trimmed.isEmpty ? existing?.nickname : trimmed
+            } else {
+                mergedNickname = existing?.nickname
+            }
+            let mergedAvatar: String?
+            if let newAvatar = user.avatarUrl {
+                let trimmed = newAvatar.trimmingCharacters(in: .whitespacesAndNewlines)
+                mergedAvatar = trimmed.isEmpty ? existing?.avatarUrl : trimmed
+            } else {
+                mergedAvatar = existing?.avatarUrl
+            }
+            userCache[user.userId] = User(
+                userId: user.userId,
+                nickname: mergedNickname,
+                avatarUrl: mergedAvatar
+            )
         }
-        // 同步刷新联系人昵称头像
-        contacts = contacts.map { existing in
-            userCache[existing.userId] ?? existing
+
+        // 2. 同步刷新联系人昵称与头像
+        if !contacts.isEmpty {
+            contacts = contacts.map { existing in
+                userCache[existing.userId] ?? existing
+            }
+            notifyContactListeners()
         }
-        notifyContactListeners()
+
+        // 3. 同步刷新单聊会话名称与头像
+        var conversationsChanged = false
+        for idx in conversations.indices where conversations[idx].type == .single {
+            let uid = conversations[idx].conversationId
+            guard let cached = userCache[uid] else { continue }
+            let nextName = (cached.nickname?.isEmpty == false) ? cached.nickname : conversations[idx].name
+            let nextAvatar = (cached.avatarUrl?.isEmpty == false) ? cached.avatarUrl : conversations[idx].avatarUrl
+            if conversations[idx].name != nextName || conversations[idx].avatarUrl != nextAvatar {
+                conversations[idx].name = nextName
+                conversations[idx].avatarUrl = nextAvatar
+                conversationsChanged = true
+            }
+        }
+        if conversationsChanged {
+            notifyConversationListeners()
+        }
+
+        // 4. 同步刷新好友申请列表中的昵称与头像
+        var requestsChanged = false
+        for idx in contactRequests.indices {
+            let uid = contactRequests[idx].userId
+            guard let cached = userCache[uid] else { continue }
+            let nextName = (cached.nickname?.isEmpty == false) ? cached.nickname : contactRequests[idx].nickname
+            let nextAvatar = (cached.avatarUrl?.isEmpty == false) ? cached.avatarUrl : contactRequests[idx].avatarUrl
+            if contactRequests[idx].nickname != nextName || contactRequests[idx].avatarUrl != nextAvatar {
+                contactRequests[idx].nickname = nextName
+                contactRequests[idx].avatarUrl = nextAvatar
+                requestsChanged = true
+            }
+        }
+        if requestsChanged {
+            notifyContactRequestListeners()
+        }
+
+        // 5. 通知所有用户资料订阅者（聊天页气泡、标题栏、资料页等立即刷新）
+        notifyUserListeners()
+    }
+
+    /// 批量补齐缺失资料的 userId：优先调用宿主 `userInfoProvider`，未命中部分再走环信 SDK `fetchUserInfo(byId:)` 并写回数据层
+    public func ensureUserProfiles(for userIds: [String], force: Bool = false) {
+        // 去重并过滤空 ID
+        var uniqueIds: [String] = []
+        var seen: Set<String> = []
+        for raw in userIds {
+            let uid = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !uid.isEmpty, seen.insert(uid).inserted else { continue }
+            if !force {
+                // 正在拉取中或已尝试过则跳过
+                if inFlightProfileUserIds.contains(uid) || attemptedProfileUserIds.contains(uid) {
+                    continue
+                }
+                // 缓存中已同时具备非空昵称与头像则无需再拉
+                if let cached = userCache[uid],
+                   let nick = cached.nickname, !nick.isEmpty,
+                   let avatar = cached.avatarUrl, !avatar.isEmpty {
+                    continue
+                }
+            }
+            uniqueIds.append(uid)
+        }
+        guard !uniqueIds.isEmpty else { return }
+
+        inFlightProfileUserIds.formUnion(uniqueIds)
+
+        // 先尝试同步读取 SDK 本地内存缓存，减少 UI 等待闪烁
+        if EMClient.shared().isLoggedIn,
+           let localMap = EMClient.shared().userInfoManager?.getUserInfo(byIds: uniqueIds),
+           !localMap.isEmpty {
+            let localUsers = localMap.map { (uid, info) in
+                User(userId: uid, nickname: info.nickname, avatarUrl: info.avatarUrl)
+            }
+            upsertUsers(localUsers)
+        }
+
+        let provider = Kit.shared.userInfoProvider
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.inFlightProfileUserIds.subtract(uniqueIds)
+                self.attemptedProfileUserIds.formUnion(uniqueIds)
+            }
+
+            // 1. 优先调用宿主注入的 userInfoProvider 批量拉取
+            var resolvedByProvider: Set<String> = []
+            if let provider {
+                let fetched = await provider(uniqueIds)
+                if !fetched.isEmpty {
+                    self.upsertUsers(fetched)
+                    for u in fetched {
+                        let hasNick = !(u.nickname?.isEmpty ?? true)
+                        let hasAvatar = !(u.avatarUrl?.isEmpty ?? true)
+                        if hasNick && hasAvatar {
+                            resolvedByProvider.insert(u.userId)
+                        }
+                    }
+                }
+            }
+
+            // 2. 仍缺失资料的 userId，若 SDK 已登录则调用环信 userInfoManager.fetchUserInfo(byId:) 兜底
+            let remaining = uniqueIds.filter { !resolvedByProvider.contains($0) }
+            guard !remaining.isEmpty, EMClient.shared().isLoggedIn else { return }
+
+            // 环信接口单次最多支持 100 个 userId，按批次切分请求
+            let batchSize = 100
+            var offset = 0
+            while offset < remaining.count {
+                let end = min(offset + batchSize, remaining.count)
+                let batch = Array(remaining[offset..<end])
+                offset = end
+                let fetchedMap: [String: EMUserInfo]? = await withCheckedContinuation { cont in
+                    EMClient.shared().userInfoManager?.fetchUserInfo(byId: batch) { map, _ in
+                        cont.resume(returning: map)
+                    } ?? cont.resume(returning: nil)
+                }
+                if let fetchedMap, !fetchedMap.isEmpty {
+                    let users = fetchedMap.map { (uid, info) in
+                        User(userId: uid, nickname: info.nickname, avatarUrl: info.avatarUrl)
+                    }
+                    self.upsertUsers(users)
+                }
+            }
+        }
     }
 
     // MARK: - 会话操作
@@ -257,6 +429,8 @@ public final class SdkBridge: NSObject {
             let lastTime = latest?.timestamp ?? 0
             let cachedUser = type == .single ? userCache[sdkConv.conversationId] : nil
             let cachedGroup = type == .group ? groups.first(where: { $0.groupId == sdkConv.conversationId }) : nil
+            let resolvedNick = (cachedUser?.nickname?.isEmpty == false) ? cachedUser?.nickname : nil
+            let resolvedAvatar = (cachedUser?.avatarUrl?.isEmpty == false) ? cachedUser?.avatarUrl : nil
             return Conversation(
                 conversationId: sdkConv.conversationId,
                 type: type,
@@ -265,8 +439,8 @@ public final class SdkBridge: NSObject {
                 lastMessageAt: lastTime,
                 isPinned: sdkConv.isPinned,
                 isMuted: mutedConversationIds.contains(sdkConv.conversationId),
-                name: cachedGroup?.name ?? cachedUser?.nickname,
-                avatarUrl: cachedUser?.avatarUrl
+                name: cachedGroup?.name ?? resolvedNick,
+                avatarUrl: resolvedAvatar
             )
         }
         conversations = models.sorted { a, b in
@@ -274,6 +448,13 @@ public final class SdkBridge: NSObject {
             return a.lastMessageAt > b.lastMessageAt
         }
         notifyConversationListeners()
+
+        // 自动批量补齐单聊对端与当前用户的头像和昵称
+        var missingIds = conversations.filter { $0.type == .single }.map(\.conversationId)
+        if let me = currentUserId, !me.isEmpty {
+            missingIds.append(me)
+        }
+        ensureUserProfiles(for: missingIds)
     }
 
     public func deleteConversation(conversationId: String, deleteMessages: Bool) async throws {
@@ -731,6 +912,8 @@ public final class SdkBridge: NSObject {
         }
         contacts = list
         notifyContactListeners()
+        // 自动批量补齐通讯录好友的头像与昵称
+        ensureUserProfiles(for: ids)
         return list
     }
 
@@ -1036,6 +1219,20 @@ public final class SdkBridge: NSObject {
         listener(groups)
     }
 
+    /// 订阅用户资料缓存（`userCache`）变更，返回订阅令牌用于页面销毁时退订
+    @discardableResult
+    public func subscribeUsers(_ listener: @escaping ([String: User]) -> Void) -> UUID {
+        let token = UUID()
+        userListeners[token] = listener
+        listener(userCache)
+        return token
+    }
+
+    /// 取消用户资料缓存订阅
+    public func removeUserListener(_ token: UUID) {
+        userListeners.removeValue(forKey: token)
+    }
+
     // MARK: - 内部通知与幂等工具
 
     private func notifyConversationListeners() {
@@ -1063,6 +1260,12 @@ public final class SdkBridge: NSObject {
     private func notifyGroupListeners() {
         let snapshot = groups
         for l in groupListeners { l(snapshot) }
+    }
+
+    /// 通知所有订阅用户资料缓存的页面实时刷新头像与昵称
+    private func notifyUserListeners() {
+        let snapshot = userCache
+        for l in userListeners.values { l(snapshot) }
     }
 
     private func sortMessages(_ messages: [Message]) -> [Message] {

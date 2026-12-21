@@ -686,6 +686,10 @@ final class MessageCollectionViewCell: UICollectionViewCell {
     private var videoConstraints: [NSLayoutConstraint] = []
     private var fileConstraints: [NSLayoutConstraint] = []
     private var voiceConstraints: [NSLayoutConstraint] = []
+    /// 空插槽高度归零约束：避免无子视图的 UIStackView 被 AutoLayout 拉伸导致气泡错位
+    private var bubbleTopZeroHeightConstraint: NSLayoutConstraint!
+    private var bubbleBottomZeroHeightConstraint: NSLayoutConstraint!
+    private var statusZeroHeightConstraint: NSLayoutConstraint!
     private var customBubbleView: UIView?
     private var currentMsgId: String?
 
@@ -704,6 +708,8 @@ final class MessageCollectionViewCell: UICollectionViewCell {
     private func setupViews() {
         timeHeaderLabel.font = .systemFont(ofSize: 11.5)
         timeHeaderLabel.textAlignment = .center
+        timeHeaderLabel.setContentHuggingPriority(.required, for: .vertical)
+        timeHeaderLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         timeHeaderLabel.translatesAutoresizingMaskIntoConstraints = false
 
         selectCheckView.contentMode = .scaleAspectFit
@@ -713,6 +719,8 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         avatarView.translatesAutoresizingMaskIntoConstraints = false
 
         senderLabel.font = .systemFont(ofSize: 11)
+        senderLabel.setContentHuggingPriority(.required, for: .vertical)
+        senderLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         senderLabel.translatesAutoresizingMaskIntoConstraints = false
 
         bubbleTopStack.axis = .vertical
@@ -792,6 +800,9 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         selectCheckWidthConstraint = selectCheckView.widthAnchor.constraint(equalToConstant: 0)
         imageWidthConstraint = thumbImageView.widthAnchor.constraint(equalToConstant: 186)
         imageHeightConstraint = thumbImageView.heightAnchor.constraint(equalToConstant: 146)
+        bubbleTopZeroHeightConstraint = bubbleTopStack.heightAnchor.constraint(equalToConstant: 0)
+        bubbleBottomZeroHeightConstraint = bubbleBottomStack.heightAnchor.constraint(equalToConstant: 0)
+        statusZeroHeightConstraint = statusStack.heightAnchor.constraint(equalToConstant: 0)
         videoConstraints = [
             videoBubbleView.topAnchor.constraint(equalTo: bubbleContainer.topAnchor),
             videoBubbleView.bottomAnchor.constraint(equalTo: bubbleContainer.bottomAnchor),
@@ -949,13 +960,31 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             bubbleTopStack.addArrangedSubview(v)
         }
         bubbleTopStack.isHidden = topSlotViews.isEmpty
+        bubbleTopZeroHeightConstraint.isActive = topSlotViews.isEmpty
 
-        let displaySender = isOutgoing ? (SdkBridge.shared.currentUserId ?? "我") : message.from
-        avatarView.configure(name: displaySender, seed: displaySender, cornerRadius: 10, fontSize: 14)
+        // 从数据层按发送者 ID 查询真实昵称与头像（含当前登录用户自己）；无昵称回退 userId，头像加载失败自动回退首字
+        let senderId = isOutgoing ? (SdkBridge.shared.currentUserId ?? message.from) : message.from
+        let senderUser = SdkBridge.shared.user(for: senderId)
+        let resolvedNickname = senderUser?.nickname?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displaySender: String
+        if let resolvedNickname, !resolvedNickname.isEmpty {
+            displaySender = resolvedNickname
+        } else if !senderId.isEmpty {
+            displaySender = senderId
+        } else {
+            displaySender = isOutgoing ? "我" : message.from
+        }
+        avatarView.configure(
+            name: displaySender,
+            seed: senderId.isEmpty ? displaySender : senderId,
+            avatarUrl: senderUser?.avatarUrl,
+            cornerRadius: 10,
+            fontSize: 14
+        )
 
         senderLabel.textColor = theme.mutedColor
         if isGroup && !isOutgoing {
-            senderLabel.text = message.from
+            senderLabel.text = displaySender
             senderLabel.isHidden = false
         } else {
             senderLabel.text = ""
@@ -1087,6 +1116,7 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             bubbleBottomStack.addArrangedSubview(v)
         }
         bubbleBottomStack.isHidden = bottomSlotViews.isEmpty
+        bubbleBottomZeroHeightConstraint.isActive = bottomSlotViews.isEmpty
 
         // 渲染状态区（发送状态 + SlotIds.messageStatus 多渲染器叠加，如「已编辑」角标）
         statusStack.arrangedSubviews.forEach { statusStack.removeArrangedSubview($0); $0.removeFromSuperview() }
@@ -1110,6 +1140,7 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             statusStack.addArrangedSubview(v)
         }
         statusStack.isHidden = statusStack.arrangedSubviews.isEmpty
+        statusZeroHeightConstraint.isActive = statusStack.arrangedSubviews.isEmpty
     }
 
     static func hasValidLocalFile(_ path: String?) -> Bool {
@@ -1193,12 +1224,17 @@ public final class ChatViewController: UIViewController {
     private let chatBannerStack = UIStackView()
     /// 输入栏上方插槽容器（SlotIds.composerTop，如引用预览条）
     private let composerTopStack = UIStackView()
+    /// 空插槽高度归零约束：避免无子视图的 UIStackView 挤占 collectionView 高度导致空白
+    private var chatBannerZeroHeightConstraint: NSLayoutConstraint!
+    private var composerTopZeroHeightConstraint: NSLayoutConstraint!
     /// 多选模式底部操作栏（逐条转发 / 合并转发 / 批量删除）
     private let multiSelectBar = UIView()
     private let multiForwardBtn = UIButton(type: .system)
     private let multiCombineBtn = UIButton(type: .system)
     private let multiDeleteBtn = UIButton(type: .system)
     private var savedRightBarButtonItem: UIBarButtonItem?
+    /// 用户资料变更订阅令牌（用于在资料回填或修改后实时刷新头像与昵称）
+    private var userListenerToken: UUID?
     private lazy var collectionView: UICollectionView = {
         let layout = UICollectionViewFlowLayout()
         layout.scrollDirection = .vertical
@@ -1291,6 +1327,7 @@ public final class ChatViewController: UIViewController {
         SdkBridge.shared.subscribeMessages(conversationId: conversationId) { [weak self] list in
             guard let self else { return }
             self.messages = list
+            self.ensureProfilesForCurrentChat()
             self.refreshSlotBars()
             self.collectionView.reloadData()
             self.scrollToBottom(animated: false)
@@ -1300,6 +1337,18 @@ public final class ChatViewController: UIViewController {
             self.attachmentUploadProgress = progressMap
             self.collectionView.reloadData()
         }
+        // 订阅用户资料缓存变更：个人资料修改或异步回填完成时立即刷新标题栏与气泡头像/昵称
+        userListenerToken = SdkBridge.shared.subscribeUsers { [weak self] users in
+            guard let self else { return }
+            if self.conversationType == .single,
+               let peerNick = users[self.conversationId]?.nickname?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !peerNick.isEmpty {
+                self.title = peerNick
+            }
+            self.collectionView.reloadData()
+        }
+        // 进入聊天页立即补齐当前用户与单聊对端资料
+        ensureProfilesForCurrentChat()
 
         // 加载历史消息、拉取置顶消息并标记已读
         Task { [weak self] in
@@ -1323,12 +1372,42 @@ public final class ChatViewController: UIViewController {
         }
     }
 
+    public override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // 首次视图布局完成后刷新一次估算布局并定位到底部，避免 viewDidLoad 时 bounds 为 0 导致滚动偏移
+        if !messages.isEmpty {
+            collectionView.collectionViewLayout.invalidateLayout()
+            collectionView.reloadData()
+            collectionView.layoutIfNeeded()
+            scrollToBottom(animated: false)
+        }
+    }
+
     deinit {
         NotificationCenter.default.removeObserver(self)
         let convId = conversationId
+        let token = userListenerToken
         Task { @MainActor in
             SdkBridge.shared.removeMessageWindowListeners(conversationId: convId)
+            if let token {
+                SdkBridge.shared.removeUserListener(token)
+            }
         }
+    }
+
+    /// 收集当前会话缺失资料的 userId（含当前登录用户、单聊对端与全部消息发送者）并批量拉取回填
+    private func ensureProfilesForCurrentChat() {
+        var ids: [String] = []
+        if let me = SdkBridge.shared.currentUserId, !me.isEmpty {
+            ids.append(me)
+        }
+        if conversationType == .single {
+            ids.append(conversationId)
+        }
+        for msg in messages where !msg.from.isEmpty {
+            ids.append(msg.from)
+        }
+        SdkBridge.shared.ensureUserProfiles(for: ids)
     }
 
     // MARK: - 布局
@@ -1472,6 +1551,10 @@ public final class ChatViewController: UIViewController {
         plusGridHeightConstraint = plusGridView.heightAnchor.constraint(equalToConstant: 0)
         bottomAnchorConstraint = plusGridView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
         inputTextHeightConstraint = inputTextView.heightAnchor.constraint(equalToConstant: 38)
+        chatBannerZeroHeightConstraint = chatBannerStack.heightAnchor.constraint(equalToConstant: 0)
+        composerTopZeroHeightConstraint = composerTopStack.heightAnchor.constraint(equalToConstant: 0)
+        chatBannerZeroHeightConstraint.isActive = true
+        composerTopZeroHeightConstraint.isActive = true
 
         NSLayoutConstraint.activate([
             chatBannerStack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
@@ -1612,13 +1695,20 @@ public final class ChatViewController: UIViewController {
             kit: kit
         )
         chatBannerStack.arrangedSubviews.forEach { chatBannerStack.removeArrangedSubview($0); $0.removeFromSuperview() }
-        for v in kit.renderSlotViews(for: SlotIds.chatBanner, context: ctx) {
+        let bannerViews = kit.renderSlotViews(for: SlotIds.chatBanner, context: ctx)
+        for v in bannerViews {
             chatBannerStack.addArrangedSubview(v)
         }
+        chatBannerZeroHeightConstraint.isActive = bannerViews.isEmpty
+        chatBannerStack.isHidden = bannerViews.isEmpty
+
         composerTopStack.arrangedSubviews.forEach { composerTopStack.removeArrangedSubview($0); $0.removeFromSuperview() }
-        for v in kit.renderSlotViews(for: SlotIds.composerTop, context: ctx) {
+        let composerViews = kit.renderSlotViews(for: SlotIds.composerTop, context: ctx)
+        for v in composerViews {
             composerTopStack.addArrangedSubview(v)
         }
+        composerTopZeroHeightConstraint.isActive = composerViews.isEmpty
+        composerTopStack.isHidden = composerViews.isEmpty
     }
 
     /// 进入多选模式
@@ -1791,7 +1881,7 @@ public final class ChatViewController: UIViewController {
     }
 
     private func scrollToBottom(animated: Bool) {
-        guard !messages.isEmpty else { return }
+        guard !messages.isEmpty, collectionView.bounds.height > 0 else { return }
         let last = IndexPath(item: messages.count - 1, section: 0)
         collectionView.scrollToItem(at: last, at: .bottom, animated: animated)
     }
@@ -1995,7 +2085,12 @@ public final class ChatViewController: UIViewController {
         Task { [weak self] in
             guard let self else { return }
             let from = SdkBridge.shared.currentUserId ?? "unknown"
-            let card = UserCard(userId: from, nickname: from)
+            let selfUser = SdkBridge.shared.user(for: from)
+            let card = UserCard(
+                userId: from,
+                nickname: (selfUser?.nickname?.isEmpty == false) ? selfUser?.nickname : from,
+                avatarUrl: selfUser?.avatarUrl
+            )
             let msg = Message.makeUserCard(
                 conversationId: self.conversationId,
                 conversationType: self.conversationType,
@@ -2055,7 +2150,13 @@ public final class ChatViewController: UIViewController {
     }
 
     @objc private func didTapPeerProfile() {
-        let vc = UserProfilePageViewController(user: User(userId: conversationId, nickname: displayName), kit: kit)
+        let cached = SdkBridge.shared.user(for: conversationId)
+        let peer = User(
+            userId: conversationId,
+            nickname: (cached?.nickname?.isEmpty == false) ? cached?.nickname : displayName,
+            avatarUrl: cached?.avatarUrl
+        )
+        let vc = UserProfilePageViewController(user: peer, kit: kit)
         navigationController?.pushViewController(vc, animated: true)
     }
 

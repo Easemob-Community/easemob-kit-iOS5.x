@@ -1,6 +1,6 @@
 # EMKit 自定义与扩展指南 (iOS)
 
-本文档面向基于 **EMKit (`0.3.0`)** 进行深度品牌化与业务定制的 iOS 开发者，系统介绍 EMKit 的**五档 UI 定制体系**、**四档行为介入体系**、**多渲染器有序叠加插槽系统**、**消息管道与全局渲染器**、**路由与流程步骤编排**以及**二期内置插件与独立 SPM 外部插件开发与冲突治理**。
+本文档面向基于 **EMKit (`0.3.3`)** 进行深度品牌化与业务定制的 iOS 开发者，系统介绍 EMKit 的**五档 UI 定制体系**、**四档行为介入体系**、**多渲染器有序叠加插槽系统**、**消息管道与全局渲染器**、**路由与流程步骤编排**以及**二期内置插件与独立 SPM 外部插件开发与冲突治理**。
 
 ---
 
@@ -103,6 +103,12 @@ Kit.shared.theme.applyNavigationBarAppearance(to: myNavigationController)
 
 使导航栏背景、标题色、返回按钮 tint 与当前主题保持一致。
 
+#### 实拍效果对比
+
+| 默认翡翠绿主题（`#0E8A78`） | 第 1 档主题 Token 覆写（品牌深海蓝 `#2563EB` + 圆角 14） |
+| :---: | :---: |
+| <img src="images/06_chat.png" width="260" alt="默认翡翠绿聊天页" /> | <img src="images/custom/custom_01_theme_brand.png" width="260" alt="品牌深海蓝主题聊天页" /> |
+
 ---
 
 ## 第 2 档：内置交互与呈现配置
@@ -155,6 +161,12 @@ Kit.shared.customizeActions(for: ActionListIds.composerPlus) { defaults in
 ```
 
 也可以将某一项的 `visible` 设为 `false` 来隐藏它；`Kit.shared.resolveActions(for:defaults:)` 会依次执行所有定制器并自动过滤掉 `visible == false` 的项。
+
+#### 实拍效果对比
+
+| 默认加号面板（9 项，含语音/视频通话） | 第 3 档 `customizeActions` 定制（隐藏音视频 + 追加「发送订单」） |
+| :---: | :---: |
+| <img src="images/08_chat_plus.png" width="260" alt="默认加号面板" /> | <img src="images/custom/custom_02_plus_actions.png" width="260" alt="定制加号面板（追加发送订单）" /> |
 
 ### 第 4 档：自绘呈现器（保留 Kit 业务逻辑）
 
@@ -236,7 +248,13 @@ try Kit.shared.registerMessageRenderer(for: MessageTypeIds.userCard) { message i
 }
 ```
 
-> **提示**：容器级 `header / item / footer` 与 `SlotIds` 对应各区域局部渲染插槽的注册入口将在后续次版本按统一 `Catalog` 契约逐步补全开放。
+> **提示**：容器级 `header / item / footer` 与 `SlotIds` 对应各区域局部渲染插槽的注册入口已支持通过 `registerSlotRenderer(for:ownerId:priority:renderer:)` 按优先级有序叠加。
+
+#### 实拍效果对比
+
+| 默认聊天页（无额外业务插槽） | 第 5 档局部插槽（`chat.banner` 顶部横幅 + `message.bubbleBottom` 业务标签） |
+| :---: | :---: |
+| <img src="images/06_chat.png" width="260" alt="默认聊天页" /> | <img src="images/custom/custom_03_slots.png" width="260" alt="顶部横幅与气泡底部业务标签插槽" /> |
 
 ### 2. 整页替换（`HostStep<T>` + `KitBaseViewController<T>`）
 
@@ -385,6 +403,12 @@ final class LocationMapCardBubbleView: UIView {
     }
 }
 ```
+
+#### 实拍效果对比
+
+| 默认聊天页气泡 | 消息管道 + `registerMessageRenderer` 位置静态地图卡片（收发双方向） |
+| :---: | :---: |
+| <img src="images/06_chat.png" width="260" alt="默认聊天页气泡" /> | <img src="images/custom/custom_04_custom_renderer.png" width="260" alt="自定义位置静态地图卡片双方向渲染" /> |
 
 ---
 

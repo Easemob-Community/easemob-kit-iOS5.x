@@ -1296,21 +1296,7 @@ public final class ChatViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = kit.theme.backgroundColor
 
-        if conversationType == .group {
-            navigationItem.rightBarButtonItem = UIBarButtonItem(
-                image: UIImage(systemName: "ellipsis"),
-                style: .plain,
-                target: self,
-                action: #selector(didTapGroupDetail)
-            )
-        } else {
-            navigationItem.rightBarButtonItem = UIBarButtonItem(
-                image: UIImage(systemName: "person.circle"),
-                style: .plain,
-                target: self,
-                action: #selector(didTapPeerProfile)
-            )
-        }
+        configureNavigationHeaderActions()
 
         setupLayout()
         configurePlusGrid()
@@ -1408,6 +1394,43 @@ public final class ChatViewController: UIViewController {
             ids.append(msg.from)
         }
         SdkBridge.shared.ensureUserProfiles(for: ids)
+    }
+
+    /// 配置导航栏右侧按钮（接入 `ActionListIds.chatHeaderActions` 扩展点，未定制时保持默认详情入口）
+    private func configureNavigationHeaderActions() {
+        let defaultDetail: KitAction
+        if conversationType == .group {
+            defaultDetail = KitAction(id: "chatHeader.detail", label: "群详情", icon: "ellipsis") { [weak self] in
+                self?.didTapGroupDetail()
+            }
+        } else {
+            defaultDetail = KitAction(id: "chatHeader.detail", label: "资料", icon: "person.circle") { [weak self] in
+                self?.didTapPeerProfile()
+            }
+        }
+        let resolved = kit.resolveActions(for: ActionListIds.chatHeaderActions, defaults: [defaultDetail])
+        if resolved.count == 1 && resolved[0].id == defaultDetail.id {
+            navigationItem.rightBarButtonItem = UIBarButtonItem(
+                image: UIImage(systemName: defaultDetail.icon ?? "ellipsis"),
+                style: .plain,
+                target: self,
+                action: conversationType == .group ? #selector(didTapGroupDetail) : #selector(didTapPeerProfile)
+            )
+            return
+        }
+        // UIBarButtonItem 从右向左排列，reverse 后保证与 resolved 列表从左到右一致
+        let items: [UIBarButtonItem] = resolved.reversed().map { action in
+            let uiAction = UIAction(
+                title: action.label,
+                image: action.icon.flatMap { UIImage(systemName: $0) }
+            ) { _ in
+                action.perform()
+            }
+            let item = UIBarButtonItem(primaryAction: uiAction)
+            item.accessibilityLabel = action.label
+            return item
+        }
+        navigationItem.rightBarButtonItems = items
     }
 
     // MARK: - 布局

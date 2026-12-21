@@ -1451,7 +1451,20 @@ public final class SdkBridge: NSObject {
                 )
             } else {
                 msgType = .text
-                text = "[\(b.event ?? "自定义消息")]"
+                // 保留自定义事件名与 customExt 字段，供宿主按 customEvent 注册全局消息气泡渲染器
+                if let event = b.event, !event.isEmpty {
+                    extMap["__customEvent"] = event
+                }
+                if let customExt = b.customExt {
+                    for (ck, cv) in customExt {
+                        extMap[ck] = cv
+                    }
+                }
+                if let summary = b.customExt?["summaryText"], !summary.isEmpty {
+                    text = summary
+                } else {
+                    text = "[\(b.event ?? "自定义消息")]"
+                }
             }
         default:
             msgType = .text

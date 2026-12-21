@@ -62,6 +62,11 @@ final class ChatService: @unchecked Sendable {
         lock.withLock { currentProfile }
     }
 
+    /// 获取当前 AppServer 会话鉴权 Token（供 EMCallKit 等独立模块鉴权使用）
+    var currentSessionToken: String? {
+        lock.withLock { sessionToken }
+    }
+
     /// 是否存在已持久化的登录态
     var hasSavedSession: Bool {
         lock.withLock { (sessionToken?.isEmpty == false) && currentProfile != nil }

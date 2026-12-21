@@ -345,8 +345,13 @@ public final class Kit {
         messageRenderers[key] = (ownerId, renderer)
     }
 
-    /// 渲染消息气泡；若无自定义渲染器或渲染器返回 nil，则调用方使用默认气泡
+    /// 渲染消息气泡；优先按自定义事件名（`ext["__customEvent"]`）查找，再按 `message.type` 查找；未命中返回 nil
     public func renderCustomMessageBubble(_ message: Message) -> UIView? {
+        if let customEvent = message.ext["__customEvent"], !customEvent.isEmpty,
+           let entry = messageRenderers[customEvent],
+           let view = entry.renderer(message) {
+            return view
+        }
         if let entry = messageRenderers[message.type.rawValue] {
             return entry.renderer(message)
         }

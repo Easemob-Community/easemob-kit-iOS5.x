@@ -13,6 +13,8 @@ let package = Package(
         .library(name: "EMKitThread", targets: ["EMKitThread"]),
         // 独立外部插件产品：消息翻译
         .library(name: "EMKitTranslate", targets: ["EMKitTranslate"]),
+        // 独立音视频通话套件（三期）：与 EMKit 完全平级，零 EMKit 依赖
+        .library(name: "EMCallKit", targets: ["EMCallKit"]),
     ],
     dependencies: [
         .package(url: "https://github.com/easemob/HyphenateChat_iOS", exact: "5.2.0"),
@@ -40,6 +42,11 @@ let package = Package(
             dependencies: ["EMKit"],
             path: "Sources/EMKitTranslate"
         ),
+        .target(
+            name: "EMCallKit",
+            dependencies: [],
+            path: "Sources/EMCallKit"
+        ),
         .testTarget(
             name: "EMKitTests",
             dependencies: [
@@ -50,6 +57,11 @@ let package = Package(
             ],
             path: "Tests/EMKitTests",
             resources: [.process("TestHost-Info.plist")]
+        ),
+        .testTarget(
+            name: "EMCallKitTests",
+            dependencies: ["EMCallKit"],
+            path: "Tests/EMCallKitTests"
         ),
     ]
 )

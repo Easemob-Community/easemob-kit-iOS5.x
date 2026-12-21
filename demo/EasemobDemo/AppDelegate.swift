@@ -4,6 +4,7 @@ import EMKit
 import EMKitReaction
 import EMKitThread
 import EMKitTranslate
+import EMCallKit
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -141,6 +142,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             let alert = UIAlertController(title: "下期见", message: "功能 \(payload.feature) 暂未开放", preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: "知道了", style: .default))
             self?.activeTopViewController()?.present(alert, animated: true)
+        }
+
+        // 6. 独立 CallKit（EMCallKit）胶水层集成：零侵入 EMKit，由 Demo 统一桥接信令、资料、加号/标题栏入口、群横幅与话单气泡
+        DemoCallBridge.shared.install { [weak self] in
+            self?.activeTopViewController()
         }
         return true
     }
@@ -487,6 +493,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             self.showAuthScreen(in: win, attemptAutoLogin: false)
         }
         win.rootViewController = EMKitTabBarController(kit: .shared, profileViewController: profileVC)
+        // 登录后同步服务端活跃通话/群通话横幅，并激活 VoIP PushKit 监听
+        Task { @MainActor in
+            EMCallManager.shared.systemBridge.registerVoIPPush()
+            await EMCallManager.shared.syncActiveCalls()
+        }
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
@@ -1202,6 +1213,8 @@ final class DemoProfileViewController: UIViewController, UITableViewDataSource, 
             alert.addAction(UIAlertAction(title: "退出登录", style: .destructive) { [weak self] _ in
                 guard let self else { return }
                 Task {
+                    await EMCallManager.shared.unregisterPushDevice()
+                    EMCallManager.shared.resetState()
                     try? await Kit.shared.logout()
                     ChatService.shared.clearSession()
                     self.onLoggedOut()
@@ -1280,5 +1293,270 @@ final class DemoLocationBubbleView: UIView {
 
     required init?(coder: NSCoder) {
         fatalError("不支持 Storyboard 初始化")
+    }
+}
+
+// MARK: - EMCallKit 独立通话胶水层（由 Demo 层桥接 EMKit 扩展点、环信 CMD/连接事件与真实资料）
+
+/// 负责把独立包 `EMCallKit` 桥接到 Demo 的环信 SDK 回调与 `EMKit` 扩展点，保持 `EMKit` 与 `EMCallKit` 零相互依赖
+@MainActor
+final class DemoCallBridge: NSObject {
+    static let shared = DemoCallBridge()
+
+    private var topViewControllerProvider: (() -> UIViewController?)?
+    private var isInstalled = false
+
+    func install(topViewControllerProvider: @escaping () -> UIViewController?) {
+        self.topViewControllerProvider = topViewControllerProvider
+        guard !isInstalled else { return }
+        isInstalled = true
+
+        // 1. 配置 EMCallManager（复用 Demo 的 AppServer 地址、JWT 鉴权与真实头像/昵称）
+        let config = EMCallConfiguration(
+            serverBaseURLProvider: { EasemobConfig.serverDemoBaseURL },
+            authTokenProvider: { ChatService.shared.currentSessionToken },
+            currentUserIdProvider: { EMClient.shared().currentUsername ?? ChatService.shared.profile?.easemobUserId },
+            userProfileProvider: { userIds in
+                var resolved: [EMCallUserProfile] = []
+                let selfProfile = ChatService.shared.profile
+                for uid in userIds {
+                    if let me = selfProfile, me.easemobUserId == uid {
+                        resolved.append(EMCallUserProfile(
+                            userId: uid,
+                            nickname: me.nickname ?? me.username,
+                            avatarUrl: me.avatarUrl
+                        ))
+                        continue
+                    }
+                    if let cached = await MainActor.run(body: { SdkBridge.shared.user(for: uid) }) {
+                        resolved.append(EMCallUserProfile(
+                            userId: uid,
+                            nickname: cached.nickname ?? uid,
+                            avatarUrl: cached.avatarUrl
+                        ))
+                        continue
+                    }
+                    if let matched = try? await ChatService.shared.searchUsers(keyword: uid).first(where: { $0.userId == uid }) {
+                        resolved.append(EMCallUserProfile(
+                            userId: uid,
+                            nickname: matched.nickname ?? matched.username,
+                            avatarUrl: matched.avatarUrl
+                        ))
+                    }
+                }
+                return resolved
+            },
+            groupIdsProvider: {
+                let groups = EMClient.shared().groupManager?.getJoinedGroups() ?? []
+                return groups.compactMap { $0.groupId }
+            },
+            groupMemberPickerProvider: { groupId, existingUserIds, presenter in
+                await Self.pickMoreGroupMembers(groupId: groupId, excluding: existingUserIds, from: presenter)
+            }
+        )
+        EMCallManager.shared.configure(config)
+
+        // 2. 监听环信 CMD 穿透消息与连接状态（转发给 EMCallManager）
+        EMClient.shared().chatManager?.add(self, delegateQueue: nil)
+        EMClient.shared().add(self, delegateQueue: nil)
+
+        // 3. 监听群通话横幅变更 -> 触发 EMKit 聊天页刷新插槽
+        NotificationCenter.default.addObserver(
+            forName: EMCallNotifications.groupBannerDidChange,
+            object: nil,
+            queue: .main
+        ) { note in
+            var info: [String: Any] = [:]
+            if let groupId = note.userInfo?["groupId"] as? String, !groupId.isEmpty {
+                info["conversationId"] = groupId
+            }
+            NotificationCenter.default.post(name: EMKitChatNotifications.refreshUI, object: nil, userInfo: info)
+        }
+
+        // 4. 监听 EMCallKit 提示消息 -> 展示轻提示弹窗
+        NotificationCenter.default.addObserver(
+            forName: EMCallNotifications.toastMessage,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let msg = note.userInfo?["message"] as? String, !msg.isEmpty else { return }
+            Task { @MainActor in
+                let alert = UIAlertController(title: nil, message: msg, preferredStyle: .alert)
+                self?.topViewControllerProvider?()?.present(alert, animated: true)
+                try? await Task.sleep(nanoseconds: 1_400_000_000)
+                alert.dismiss(animated: true)
+            }
+        }
+
+        // 5. 将聊天页加号面板的「语音通话」「视频通话」接入 EMCallManager.shared
+        Kit.shared.customizeActions(for: ActionListIds.composerPlus) { [weak self] actions in
+            actions.map { action in
+                if action.id == ComposerPlusActions.callAudio {
+                    return KitAction(id: action.id, label: action.label, icon: action.icon, placement: action.placement) {
+                        self?.triggerCallFromCurrentChat(mediaType: .audio)
+                    }
+                }
+                if action.id == ComposerPlusActions.callVideo {
+                    return KitAction(id: action.id, label: action.label, icon: action.icon, placement: action.placement) {
+                        self?.triggerCallFromCurrentChat(mediaType: .video)
+                    }
+                }
+                return action
+            }
+        }
+
+        // 6. 将聊天页标题栏右侧也接入「语音通话」「视频通话」快捷入口
+        Kit.shared.customizeActions(for: ActionListIds.chatHeaderActions) { [weak self] defaults in
+            let audioAction = KitAction(id: ChatHeaderActionsActions.callAudio, label: "语音通话", icon: "phone") {
+                self?.triggerCallFromCurrentChat(mediaType: .audio)
+            }
+            let videoAction = KitAction(id: ChatHeaderActionsActions.callVideo, label: "视频通话", icon: "video") {
+                self?.triggerCallFromCurrentChat(mediaType: .video)
+            }
+            return [audioAction, videoAction] + defaults
+        }
+
+        // 7. 在群聊顶部 SlotIds.chatBanner 接入 EMGroupCallBannerView
+        Kit.shared.registerSlotRenderer(for: SlotIds.chatBanner, ownerId: "demo.callkit", priority: 5) { ctx in
+            guard ctx.conversationType == .group,
+                  let snapshot = EMCallManager.shared.groupActiveCalls[ctx.conversationId],
+                  snapshot.status.isActive else {
+                return nil
+            }
+            let initiatorName = EMCallManager.shared.displayName(for: snapshot.initiatorId)
+            return EMGroupCallBannerView(snapshot: snapshot, initiatorDisplayName: initiatorName) { snap in
+                Task { @MainActor in
+                    do {
+                        _ = try await EMCallManager.shared.joinGroupCall(callId: snap.callId)
+                    } catch {
+                        NotificationCenter.default.post(
+                            name: EMCallNotifications.toastMessage,
+                            object: nil,
+                            userInfo: ["message": error.localizedDescription]
+                        )
+                    }
+                }
+            }
+        }
+
+        // 8. 注册 emkit_call_record 自定义通话话单气泡渲染器
+        try? Kit.shared.registerMessageRenderer(for: EMCallRecordCustomEvent) { [weak self] message in
+            guard let payload = EMCallRecordPayload(customExt: message.ext) else { return nil }
+            let isOutgoing = (message.from == (EMClient.shared().currentUsername ?? ""))
+            return EMCallRecordBubbleView(payload: payload, isOutgoing: isOutgoing) { tapped in
+                self?.triggerCallFromCurrentChat(mediaType: tapped.mediaType)
+            }
+        }
+    }
+
+    /// 从当前可见 ChatViewController 发起语音或视频通话（单聊 1v1 / 群组多人）
+    private func triggerCallFromCurrentChat(mediaType: EMCallMediaType) {
+        guard let chatVC = currentChatViewController() else { return }
+        let convId = chatVC.conversationId
+        let convType = chatVC.conversationType
+
+        Task { @MainActor in
+            do {
+                if convType == .single {
+                    _ = try await EMCallManager.shared.startSingleCall(calleeId: convId, mediaType: mediaType)
+                } else {
+                    // 群组单房互斥：若该群已有进行中通话，直接一键加入
+                    if let existing = EMCallManager.shared.groupActiveCalls[convId], existing.status.isActive {
+                        _ = try await EMCallManager.shared.joinGroupCall(callId: existing.callId)
+                        return
+                    }
+                    let members = await Self.fetchGroupMemberIds(groupId: convId)
+                    let me = EMClient.shared().currentUsername ?? ""
+                    let invitees = members.filter { $0 != me }
+                    _ = try await EMCallManager.shared.startGroupCall(
+                        groupId: convId,
+                        invitees: invitees,
+                        mediaType: mediaType
+                    )
+                }
+            } catch {
+                NotificationCenter.default.post(
+                    name: EMCallNotifications.toastMessage,
+                    object: nil,
+                    userInfo: ["message": error.localizedDescription]
+                )
+            }
+        }
+    }
+
+    private func currentChatViewController() -> ChatViewController? {
+        guard let top = topViewControllerProvider?() else { return nil }
+        if let chat = top as? ChatViewController { return chat }
+        if let nav = top as? UINavigationController, let chat = nav.topViewController as? ChatViewController {
+            return chat
+        }
+        if let tab = top as? UITabBarController,
+           let nav = tab.selectedViewController as? UINavigationController,
+           let chat = nav.topViewController as? ChatViewController {
+            return chat
+        }
+        return nil
+    }
+
+    /// 拉取群组全部成员 ID（含群主、管理员与普通成员）
+    private static func fetchGroupMemberIds(groupId: String) async -> [String] {
+        await withCheckedContinuation { continuation in
+            EMClient.shared().groupManager?.getGroupSpecificationFromServer(withId: groupId, fetchMembers: true) { group, _ in
+                var ids: [String] = []
+                if let owner = group?.owner, !owner.isEmpty { ids.append(owner) }
+                if let admins = group?.adminList { ids.append(contentsOf: admins) }
+                if let members = group?.memberList { ids.append(contentsOf: members) }
+                continuation.resume(returning: Array(Set(ids)))
+            }
+        }
+    }
+
+    /// 群通话中途拉人选择器（通过简洁 ActionSheet 选择尚未在通话中的群成员）
+    private static func pickMoreGroupMembers(
+        groupId: String,
+        excluding existingUserIds: [String],
+        from presenter: UIViewController
+    ) async -> [String] {
+        let all = await fetchGroupMemberIds(groupId: groupId)
+        let excluded = Set(existingUserIds)
+        let candidates = all.filter { !excluded.contains($0) }
+        guard !candidates.isEmpty else {
+            return []
+        }
+        return await withCheckedContinuation { continuation in
+            let sheet = UIAlertController(title: "邀请群成员加入通话", message: nil, preferredStyle: .actionSheet)
+            for uid in candidates.prefix(8) {
+                let label = EMCallManager.shared.displayName(for: uid)
+                sheet.addAction(UIAlertAction(title: label, style: .default) { _ in
+                    continuation.resume(returning: [uid])
+                })
+            }
+            sheet.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in
+                continuation.resume(returning: [])
+            })
+            presenter.present(sheet, animated: true)
+        }
+    }
+}
+
+extension DemoCallBridge: EMChatManagerDelegate, EMClientDelegate {
+    nonisolated func cmdMessagesDidReceive(_ aCmdMessages: [EMChatMessage]) {
+        for msg in aCmdMessages {
+            guard let body = msg.body as? EMCmdMessageBody,
+                  let action = body.action,
+                  !action.isEmpty else { continue }
+            let ext = (msg.ext as? [String: Any]) ?? [:]
+            Task { @MainActor in
+                EMCallManager.shared.handleCmdSignal(action: action, ext: ext)
+            }
+        }
+    }
+
+    nonisolated func connectionStateDidChange(_ aConnectionState: EMConnectionState) {
+        if aConnectionState == .connected {
+            Task { @MainActor in
+                EMCallManager.shared.handleIMReconnected()
+            }
+        }
     }
 }

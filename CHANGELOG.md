@@ -2,6 +2,21 @@
 
 所有 `EMKit`（环信 UIKit 5.x iOS 端）的重要变更均记录在本文件中。
 
+## [0.3.2] - 2026-12-21
+
+- **修改人**：dujiepeng
+- **修改时间**：2026-12-21
+- **修改版本**：`0.3.2`
+- **修改内容**：
+  1. **Kit 层清理消息举报 SDK 探测并明确分层边界（`Sources/EMKit/SdkBridgePhase2.swift`、`Sources/EMKit/DataLayerOps.swift`）**：
+     - 环信 5.x 客户端 SDK 已明确不再支持消息举报，移除 `SdkBridge.reportMessage` 中动态 selector 探测 `HyphenateChat` `reportMessageWithId` 的代码；
+     - `Ops.messageReport` 默认实现调整为通过 `EventNames.feedback`（`messageKey: "message.report.requiresAppServerOverride"`）提示宿主使用 `override(Ops.messageReport)` 对接业务 AppServer。
+  2. **Demo 层接管消息举报对接业务 AppServer（`demo/EasemobDemo/ChatService.swift`、`demo/EasemobDemo/AppDelegate.swift`）**：
+     - `ChatService` 新增 `reportMessage(messageId:conversationId:conversationType:tag:reason:)`，携带 `Bearer <sessionToken>` 真实请求 `POST /api/messages/report`；
+     - `AppDelegate` 初始化 Kit 时通过 `Kit.shared.override(Ops.messageReport)` 接管举报操作并调用 `ChatService.shared.reportMessage`。
+  3. **版本号迭代与单元测试补齐（`Sources/EMKit/Models.swift`、`Tests/EMKitTests/`）**：
+     - 迭代 `EMKitVersion.current` 至 `0.3.2` 并同步更新单测断言，新增 `testMessageReportDefaultFeedbackAndHostOverride` 覆盖默认提示与宿主接管行为。
+
 ## [0.3.1] - 2026-12-20
 
 - **修改人**：dujiepeng

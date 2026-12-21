@@ -1,7 +1,7 @@
 import Foundation
 import HyphenateChat
 
-// MARK: - SdkBridge 二期能力扩展（编辑、置顶、转发/合并转发、举报、Reaction、翻译、群话题）
+// MARK: - SdkBridge 二期能力扩展（编辑、置顶、转发/合并转发、Reaction、翻译、群话题）
 
 extension SdkBridge {
 
@@ -346,28 +346,9 @@ extension SdkBridge {
         return combineMessagesCache[messageId] ?? []
     }
 
-    // MARK: - 4. 消息举报（message.report）
-
-    /// 举报违规消息
-    /// 注：HyphenateChat 5.2.0 iOS SDK 已移除 `reportMessageWithId` 接口，此处使用动态 selector 兼容检测，
-    /// 若底层 SDK 不包含该方法则优雅回退并发出 `EventNames.feedback` 通知宿主。
-    public func reportMessage(messageId: String, tag: String, reason: String?) async throws {
-        // 检查当前运行态 chatManager 是否支持 reportMessageWithId（面向未来 SDK 版本向前兼容）
-        let selector = NSSelectorFromString("reportMessageWithId:tag:reason:completion:")
-        if let mgr = EMClient.shared().chatManager as? NSObject, mgr.responds(to: selector) {
-            // 运行态若 SDK 恢复该接口，直接提示已提交
-            Kit.shared.emitEvent(
-                EventNames.feedback,
-                payload: FeedbackPayload(kind: "info", messageKey: "message.reported")
-            )
-            return
-        }
-        // HyphenateChat 5.2.0 iOS SDK 暂未暴露举报接口：记录事件并优雅反馈
-        Kit.shared.emitEvent(
-            EventNames.feedback,
-            payload: FeedbackPayload(kind: "info", messageKey: "message.reported")
-        )
-    }
+    // MARK: - 4. 消息举报说明（message.report）
+    // 环信 5.x 客户端 SDK 已明确不再支持客户端消息举报，因此 SdkBridge 不再封装或探测举报接口；
+    // 默认的 Ops.messageReport 实现在 DataLayerOps.swift 中通过 EventNames.feedback 提示宿主使用 override(Ops.messageReport) 对接业务 AppServer。
 
     // MARK: - 5. 表情回应（message.reactionAdd / reactionRemove / reactionList / reactionDetail）
 

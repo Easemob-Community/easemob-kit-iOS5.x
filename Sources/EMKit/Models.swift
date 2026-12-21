@@ -4,8 +4,8 @@ import UIKit
 
 /// EMKit 版本号常量
 public enum EMKitVersion {
-    /// 当前语义化版本（0.3.1：修复环信 5.2.0 登录后缺少联系人与群组自动同步配置，补齐二期真实联网 E2E 测试套件）
-    public static let current = "0.3.1"
+    /// 当前语义化版本（0.3.2：调整消息举报分层边界，清理 SDK 动态探测代码，Demo 层接管 Ops.messageReport 调用业务 AppServer）
+    public static let current = "0.3.2"
 }
 
 // MARK: - Catalog 模型便利扩展

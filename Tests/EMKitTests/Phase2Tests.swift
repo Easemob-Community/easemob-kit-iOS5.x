@@ -24,7 +24,7 @@ final class Phase2Tests: XCTestCase {
     // MARK: - 1. 模型、版本号与 QuoteCodec 编解码
 
     func testVersionAndCombinePreviewAndQuoteCodec() {
-        XCTAssertEqual(EMKitVersion.current, "0.3.1")
+        XCTAssertEqual(EMKitVersion.current, "0.3.2")
 
         // 合并转发消息构造与摘要
         let combine = CombineBody(
@@ -323,5 +323,38 @@ final class Phase2Tests: XCTestCase {
 
         // 5. 验证 EMKitThreadPlugin 已绑定 groupDetail.threadsTap 意图
         XCTAssertTrue(Kit.shared.intents.isBound(Intents.groupDetailThreadsTap))
+    }
+
+    // MARK: - 6. 消息举报默认提示与宿主 override 接管验证
+
+    func testMessageReportDefaultFeedbackAndHostOverride() async throws {
+        // 初始化 Kit 默认配置（包含默认 Ops.messageReport 注册）
+        let config = KitConfig(tokenProvider: { _ in ("t", "k") })
+        try Kit.shared.setupStrict(config: config)
+
+        // 1) 未覆盖时，调用 Ops.messageReport 应派发提示宿主对接业务 AppServer 的 feedback 事件
+        var feedbackList: [FeedbackPayload] = []
+        Kit.shared.onEvent(EventNames.feedback) { (payload: FeedbackPayload) in
+            feedbackList.append(payload)
+        }
+        let ctx = Kit.shared.makeInternalCtx(flowName: FlowNames.messageReportFlow)
+        try await Kit.shared.run(
+            Ops.messageReport,
+            MessageReportInput(messageId: "m_report_1", tag: "垃圾广告", reason: "测试默认提示"),
+            ctx: ctx
+        )
+        XCTAssertEqual(feedbackList.count, 1)
+        XCTAssertEqual(feedbackList.first?.kind, "info")
+        XCTAssertEqual(feedbackList.first?.messageKey, "message.report.requiresAppServerOverride")
+
+        // 2) 宿主使用 override(Ops.messageReport) 接管后，不再触发默认提示而是走宿主业务实现
+        var capturedInput: MessageReportInput?
+        Kit.shared.override(Ops.messageReport) { input, _ in
+            capturedInput = input
+        }
+        let reportInput = MessageReportInput(messageId: "m_report_2", tag: "欺诈诈骗", reason: "宿主接管上报")
+        try await Kit.shared.run(Ops.messageReport, reportInput, ctx: ctx)
+        XCTAssertEqual(capturedInput, reportInput)
+        XCTAssertEqual(feedbackList.count, 1)
     }
 }

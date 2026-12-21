@@ -344,12 +344,18 @@ extension Kit {
             return MessageDownloadCombineOutput(messages: msgs)
         }
 
-        register(Ops.messageReport, ownerId: "kit") { input, _ in
-            try await SdkBridge.shared.reportMessage(
-                messageId: input.messageId,
-                tag: input.tag,
-                reason: input.reason
-            )
+        // 环信 5.x 客户端 SDK 已明确不再支持消息举报：默认实现仅派发 feedback 提示宿主使用 override(Ops.messageReport) 对接业务 AppServer
+        register(Ops.messageReport, ownerId: "kit") { _, _ in
+            // 在主线程派发 feedback 事件，引导宿主通过 override(Ops.messageReport) 接入自有 AppServer 举报接口
+            await MainActor.run {
+                Kit.shared.emitEvent(
+                    EventNames.feedback,
+                    payload: FeedbackPayload(
+                        kind: "info",
+                        messageKey: "message.report.requiresAppServerOverride"
+                    )
+                )
+            }
         }
 
         register(Ops.messageReactionAdd, ownerId: "kit") { input, _ in

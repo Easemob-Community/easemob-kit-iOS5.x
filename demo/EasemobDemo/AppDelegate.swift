@@ -61,6 +61,29 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             return ContactSearchUserOutput(items: users)
         }
 
+        // 3.1 覆盖 message.report 操作，接入 server-demo 业务侧消息举报（环信 5.x 客户端 SDK 不再支持消息举报）
+        Kit.shared.override(Ops.messageReport) { input, _ in
+            // 从 Kit 数据层反查目标消息的会话 ID 与会话类型，未命中时使用空会话与单聊默认值
+            let targetMsg = await MainActor.run { SdkBridge.shared.findMessage(messageId: input.messageId) }
+            let conversationId = targetMsg?.conversationId ?? ""
+            let conversationType = (targetMsg?.conversationType == .group) ? "group" : "single"
+            // 调用 Demo 层 ChatService 上报至业务 AppServer（POST /api/messages/report）
+            try await ChatService.shared.reportMessage(
+                messageId: input.messageId,
+                conversationId: conversationId,
+                conversationType: conversationType,
+                tag: input.tag,
+                reason: input.reason
+            )
+            // 上报成功后在主线程派发 feedback 事件通知宿主 UI
+            await MainActor.run {
+                Kit.shared.emitEvent(
+                    EventNames.feedback,
+                    payload: FeedbackPayload(kind: "info", messageKey: "message.reported")
+                )
+            }
+        }
+
         // 4. 位置消息扩展点演示：发送前写入 ext.thumbnailUrl，接收后兜底补齐，收发双端统一用自定义地图卡片渲染
         let buildMapThumbUrl: @Sendable (Location) -> String = { loc in
             let encodedName = (loc.name ?? "位置").addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""

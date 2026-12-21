@@ -248,6 +248,45 @@ final class ChatService: @unchecked Sendable {
         return decoded.users
     }
 
+    /// 调用 server-demo 提交业务侧消息举报记录（POST /api/messages/report）
+    func reportMessage(
+        messageId: String,
+        conversationId: String = "",
+        conversationType: String = "single",
+        tag: String,
+        reason: String? = nil
+    ) async throws {
+        // 读取当前登录会话的 sessionToken，未登录时直接报错
+        guard let sess = lock.withLock({ sessionToken }), !sess.isEmpty else {
+            throw makeError("未登录")
+        }
+        // 拼装业务侧消息举报接口地址
+        guard let url = URL(string: "\(EasemobConfig.serverDemoBaseURL)/api/messages/report") else {
+            throw makeError("无效的 server-demo 地址")
+        }
+        // 构造 JSON 请求体（与 server-demo reportMessageSchema 字段保持一致）
+        let body: [String: Any] = [
+            "messageId": messageId,
+            "conversationId": conversationId,
+            "conversationType": conversationType,
+            "tag": tag,
+            "reason": reason ?? "",
+        ]
+        // 组装 POST 请求并附带 Bearer sessionToken 鉴权头
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(sess)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        // 发起网络请求并校验 HTTP 2xx 响应状态码
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            let msg = parseErrorMessage(data) ?? "举报失败（HTTP \(http.statusCode)）"
+            throw makeError(msg)
+        }
+    }
+
     private func parseErrorMessage(_ data: Data) -> String? {
         if let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let err = dict["error"] as? String {

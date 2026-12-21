@@ -425,7 +425,11 @@ final class Phase2RealE2ETests: XCTestCase {
             MessageReportInput(messageId: sent.messageId, tag: "spam", reason: "phase2 e2e check"),
             ctx: ctx
         )
-        XCTAssertEqual(receivedFeedback?.messageKey, "message.reported", "举报应派发 message.reported feedback 事件")
+        XCTAssertEqual(
+            receivedFeedback?.messageKey,
+            "message.report.requiresAppServerOverride",
+            "默认未覆盖 Ops.messageReport 时应派发提示宿主接入 AppServer 的 feedback 事件"
+        )
         print("[Phase2RealE2E][5-Report] PASS feedback=\(receivedFeedback?.messageKey ?? "nil")")
     }
 

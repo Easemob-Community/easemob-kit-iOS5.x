@@ -147,8 +147,8 @@ EMKit 不发布到公共包仓库，支持 **本地路径** 与 **GitHub URL** �
 
 1. 打开你的 Xcode 工程，选择 **File → Add Package Dependencies...**。
 2. 选择以下任一来源：
-   - **GitHub 集成**：输入仓库地址 `https://github.com/Easemob-Community/easemob-uikit-iOS5.x.git`，版本规则选择 **Exact Version**（如 `0.2.4`，不带 `v` 前缀）或指定分支。
-   - **本地集成**：点击左下角 **Add Local...**，选择本地的 `easemob-uikit-iOS5.x` 目录。
+   - **GitHub 集成**：输入仓库地址 `https://github.com/Easemob-Community/easemob-kit-iOS5.x.git`，版本规则选择 **Exact Version**（如 `0.2.4`，不带 `v` 前缀）或指定分支。
+   - **本地集成**：点击左下角 **Add Local...**，选择本地的 `easemob-kit-iOS5.x` 目录。
 3. 将产品 **`EMKit`** 勾选添加到你的 App Target。
 4. 如宿主代码需要直接初始化 `EMClient`，同时导入 `HyphenateChat`（已随 `EMKit` 作为 SPM 依赖自动引入）。
 
@@ -163,15 +163,15 @@ let package = Package(
     platforms: [.iOS(.v15)],
     dependencies: [
         // GitHub 集成（tag 不带 v 前缀）
-        .package(url: "https://github.com/Easemob-Community/easemob-uikit-iOS5.x.git", exact: "0.2.4"),
+        .package(url: "https://github.com/Easemob-Community/easemob-kit-iOS5.x.git", exact: "0.2.4"),
         // 或本地集成：
-        // .package(path: "../easemob-uikit-iOS5.x"),
+        // .package(path: "../easemob-kit-iOS5.x"),
     ],
     targets: [
         .target(
             name: "MyApp",
             dependencies: [
-                .product(name: "EMKit", package: "easemob-uikit-iOS5.x"),
+                .product(name: "EMKit", package: "easemob-kit-iOS5.x"),
             ]
         )
     ]

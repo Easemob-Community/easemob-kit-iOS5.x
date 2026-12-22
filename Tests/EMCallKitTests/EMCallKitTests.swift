@@ -737,6 +737,13 @@ final class EMCallKitTests: XCTestCase {
         )
         let banner = EMGroupCallBannerView(snapshot: groupSnap, initiatorDisplayName: "林知夏")
         XCTAssertEqual(banner.snapshot.callId, "g-ui-1")
-        XCTAssertEqual(EMCallKitVersion, "0.1.0")
+        // 校验版本迭代、用户头像资料更新与振铃状态中文文案
+        manager.updateProfiles([
+            EMCallUserProfile(userId: "alice", nickname: "林晚", avatarUrl: "https://example.com/a.png")
+        ])
+        XCTAssertEqual(manager.displayName(for: "alice"), "林晚")
+        XCTAssertEqual(manager.avatarUrl(for: "alice"), "https://example.com/a.png")
+        XCTAssertEqual(EMCallParticipantStatus.ringing.displayLabel, "振铃中")
+        XCTAssertEqual(EMCallKitVersion, "0.1.1")
     }
 }

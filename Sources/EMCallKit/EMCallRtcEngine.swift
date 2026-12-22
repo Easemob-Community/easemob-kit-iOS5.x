@@ -185,7 +185,8 @@ public final class EMAgoraRtcAdapter: NSObject, EMCallRtcEngine {
         canvas.view = view
         agoraKit?.setupLocalVideo(canvas)
         #else
-        installPlaceholderBadge(in: view, text: isVideoEnabled ? "本地视频预览\n(未链接 AgoraRtcKit 占位)" : "摄像头已关闭")
+        // 未链接 AgoraRtcKit 时不遮挡本地小窗中央头像，仅在底部角落渲染柔和状态标签
+        installPlaceholderBadge(in: view, text: isVideoEnabled ? "本地预览" : "摄像头已关")
         #endif
     }
 
@@ -197,31 +198,36 @@ public final class EMAgoraRtcAdapter: NSObject, EMCallRtcEngine {
         canvas.view = view
         agoraKit?.setupRemoteVideo(canvas)
         #else
-        installPlaceholderBadge(in: view, text: "远端视频画面\nUID: \(uid)\n(未链接 AgoraRtcKit 占位)")
+        // 未链接 AgoraRtcKit 时不向远端容器叠加调试文字，避免与底部操作栏或宫格昵称重叠
+        view?.viewWithTag(placeholderTag)?.removeFromSuperview()
         #endif
     }
 
     #if !canImport(AgoraRtcKit)
     private let placeholderTag = 987_654
 
-    /// 在未链接 AgoraRtcKit 时向视频容器渲染清晰的中文占位提示
+    /// 在未链接 AgoraRtcKit 时向视频容器底部渲染柔和的中文占位角标，不遮挡中央头像与昵称
     private func installPlaceholderBadge(in view: UIView?, text: String) {
         guard let view else { return }
         view.viewWithTag(placeholderTag)?.removeFromSuperview()
         let label = UILabel()
         label.tag = placeholderTag
-        label.text = text
-        label.textColor = UIColor.white.withAlphaComponent(0.75)
-        label.font = .systemFont(ofSize: 12, weight: .medium)
+        label.text = "  \(text)  "
+        label.textColor = UIColor.white.withAlphaComponent(0.72)
+        label.backgroundColor = UIColor.black.withAlphaComponent(0.32)
+        label.font = .systemFont(ofSize: 10.5, weight: .medium)
         label.textAlignment = .center
-        label.numberOfLines = 0
+        label.numberOfLines = 1
+        label.layer.cornerRadius = 8
+        label.clipsToBounds = true
         label.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(label)
         NSLayoutConstraint.activate([
             label.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            label.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            label.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 8),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -8),
+            label.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
+            label.heightAnchor.constraint(equalToConstant: 18),
+            label.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 6),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -6),
         ])
     }
     #endif

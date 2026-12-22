@@ -734,6 +734,24 @@ public final class EMCallManager: NSObject {
         return userId
     }
 
+    /// 获取已缓存的用户头像地址（未命中或为空时返回 nil）
+    public func avatarUrl(for userId: String) -> String? {
+        guard let url = userProfiles[userId]?.avatarUrl, !url.isEmpty else {
+            return nil
+        }
+        return url
+    }
+
+    /// 主动写入或更新一批用户资料缓存，并通知通话界面与群通话横幅刷新
+    public func updateProfiles(_ profiles: [EMCallUserProfile]) {
+        guard !profiles.isEmpty else { return }
+        for profile in profiles {
+            userProfiles[profile.userId] = profile
+        }
+        notifyActiveCallChanged()
+        notifyGroupBannersChanged(groupId: nil)
+    }
+
     /// 异步批量预取参与者用户资料
     public func prefetchProfiles(for userIds: [String]) {
         guard let provider = configuration?.userProfileProvider else { return }

@@ -124,6 +124,30 @@ EMKit 遵循严格的单向依赖与分层边界：**`HyphenateChat 5.x SDK` →
   </tr>
 </table>
 
+### 三期独立 EMCallKit 实拍展示
+
+> 以下截图均来自真实运行 `EasemobDemo`（集成独立平级包 `EMCallKit 0.1.1`，零 `EMKit` 依赖）的 iOS 模拟器实拍效果。
+
+<table>
+  <tr>
+    <td align="center" valign="top">
+      <img src="./docs/images/callkit/call_01_single_video.png" width="220" alt="三期 1v1 视频通话页" /><br />
+      <b>01. [三期] 1v1 视频通话页</b><br />
+      <sub><code>EMCallViewController</code>：对方真实头像与中文昵称、实时计时器、远端画面 + 可拖拽画中画小窗、静音/免提/摄像头/翻转/挂断/最小化工具栏</sub>
+    </td>
+    <td align="center" valign="top">
+      <img src="./docs/images/callkit/call_02_group_grid.png" width="220" alt="三期群组多人宫格通话页" /><br />
+      <b>02. [三期] 群组多人宫格通话</b><br />
+      <sub><code>EMCallViewController</code>：4 人自适应宫格、真实头像与中文昵称、通话中/振铃中状态角标、右上角「+ 拉人」与独立「离开」按钮</sub>
+    </td>
+    <td align="center" valign="top">
+      <img src="./docs/images/callkit/call_03_chat_banner_record.png" width="220" alt="三期群聊横幅与话单气泡联动" /><br />
+      <b>03. [三期] 群聊横幅与话单联动</b><br />
+      <sub>顶部 <code>EMGroupCallBannerView</code> 群通话一键加入横幅 + 消息流 <code>EMCallRecordBubbleView</code> 收发双方向话单气泡与导航栏快捷入口</sub>
+    </td>
+  </tr>
+</table>
+
 ---
 
 ## 环境与依赖要求

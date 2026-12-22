@@ -4,6 +4,20 @@
 
 ---
 
+## [0.1.1] - 2026-12-22
+
+- **修改人**：Antigravity AI
+- **修改版本**：`0.1.1`
+- **修改内容**：
+  - **真实头像异步渲染与缓存（`EMCallViewController`、`EMCallManager`）**：新增零外部依赖的 `EMCallImageCache` 与 `EMCallAvatarView`，优先加载用户真实头像 `avatarUrl`，未配置或加载失败时优雅回退四色首字占位；`EMCallManager` 新增 `avatarUrl(for:)` 与 `updateProfiles(_:)` 公开方法。
+  - **1v1 视频与群组多人宫格视觉打磨**：
+    - 1v1 视频通话页新增深青渐变氛围底、顶部实时计时器胶囊、左上角对方真实头像/昵称信息胶囊与安全区自适应画中画小窗。
+    - 群组多人宫格优化为带真实头像、底部暗底中文昵称胶囊、右上角状态指示点角标（细化 `.ringing` 为「振铃中」、`.joined` 为「通话中」）与右上角「+ 拉人」胶囊按钮。
+    - 优化未链接 `AgoraRtcKit` 时的占位渲染，消除与 Home Indicator 或宫格昵称条的重叠。
+  - **实拍验收与文档补全**：在 `docs/images/callkit/` 补充 3 张 iOS Simulator 真实运行高清截图，并在根 `README.md` 新增「三期独立 EMCallKit 实拍展示」并排表格。
+
+---
+
 ## [0.1.0] - 2026-12-21
 
 - **修改人**：Antigravity AI

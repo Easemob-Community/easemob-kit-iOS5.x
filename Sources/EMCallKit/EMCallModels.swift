@@ -1,7 +1,7 @@
 import Foundation
 
 /// EMCallKit 独立音视频通话套件当前版本号（SemVer，从 0.1.0 起步）
-public let EMCallKitVersion = "0.1.0"
+public let EMCallKitVersion = "0.1.1"
 
 /// 通话话单自定义消息事件名（与 server-demo 写入的 customEvent 保持六端统一）
 public let EMCallRecordCustomEvent = "emkit_call_record"
@@ -87,7 +87,8 @@ public enum EMCallParticipantStatus: String, Codable, Sendable, Equatable {
     /// 中文状态文案（供群聊宫格角标展示）
     public var displayLabel: String {
         switch self {
-        case .invited, .ringing: return "呼叫中"
+        case .invited: return "呼叫中"
+        case .ringing: return "振铃中"
         case .joined: return "通话中"
         case .reconnecting: return "重连中"
         case .left: return "已离开"

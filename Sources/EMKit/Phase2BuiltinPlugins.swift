@@ -235,6 +235,7 @@ private final class QuoteBubbleBlockView: UIControl {
         label.font = .systemFont(ofSize: 12)
         label.textColor = theme.mutedColor
         label.numberOfLines = 2
+        label.lineBreakMode = .byTruncatingTail
         label.isUserInteractionEnabled = false
         label.translatesAutoresizingMaskIntoConstraints = false
 
@@ -621,13 +622,15 @@ public final class CombineCardBubbleView: UIView {
         titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
         titleLabel.textColor = theme.incomingTextColor
         titleLabel.numberOfLines = 1
+        titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let summaryLabel = UILabel()
         summaryLabel.text = combine.summary.isEmpty ? "点击查看聊天记录详情" : combine.summary
         summaryLabel.font = .systemFont(ofSize: 12.5)
         summaryLabel.textColor = theme.mutedColor
-        summaryLabel.numberOfLines = 4
+        summaryLabel.numberOfLines = 3
+        summaryLabel.lineBreakMode = .byTruncatingTail
         summaryLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let divider = UIView()

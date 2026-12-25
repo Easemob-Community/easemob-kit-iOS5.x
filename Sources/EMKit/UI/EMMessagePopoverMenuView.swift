@@ -1,25 +1,322 @@
 import UIKit
 
-// MARK: - 内置 5 列网格 Popover 气泡长按菜单
+// MARK: - Popover 布局方向与可单测布局计算器
 
-/// 内置 5 列网格 Popover 浮层菜单（当 `kit.messageMenuStyle == .popover` 时弹出）：
-/// - 带指向消息气泡的三角箭头
-/// - 5 列网格图标 + 文字按钮，自动隐藏不可用（`visible == false` 或 `style == .disabled`）动作
-/// - 底部分割线 + 快捷 Reaction 表情条（👍❤️😄🤨😭）
+/// Popover 菜单相对锚点气泡的弹出方向
+public enum EMPopoverPlacement: String, Sendable, Equatable {
+    /// 位于气泡上方（三角箭头向下指向气泡）
+    case above
+    /// 位于气泡下方（三角箭头向上指向气泡）
+    case below
+}
+
+/// `EMPopoverLayoutCalculator` 的输入参数
+public struct EMPopoverLayoutInput: Sendable, Equatable {
+    /// 锚点气泡在容器坐标系中的矩形区域
+    public var anchorRect: CGRect
+    /// 容器视口尺寸
+    public var viewportSize: CGSize
+    /// 容器安全区边距
+    public var safeAreaInsets: UIEdgeInsets
+    /// 当前弹出的系统键盘高度（未弹出为 0）
+    public var keyboardHeight: CGFloat
+    /// 可用动作总数
+    public var itemCount: Int
+    /// 每行动作列数（默认 5）
+    public var columns: Int
+    /// 每页最大动作行数（默认 2，即 5×2 = 10 项/页）
+    public var maxRowsPerPage: Int
+    /// 允许的最大分页数（默认 3，超出页数上限的项截断）
+    public var maxPages: Int
+    /// 是否展示底部快捷 Reaction 表情条
+    public var hasReactionBar: Bool
+
+    public init(
+        anchorRect: CGRect,
+        viewportSize: CGSize,
+        safeAreaInsets: UIEdgeInsets = .zero,
+        keyboardHeight: CGFloat = 0,
+        itemCount: Int,
+        columns: Int = 5,
+        maxRowsPerPage: Int = 2,
+        maxPages: Int = 3,
+        hasReactionBar: Bool = true
+    ) {
+        self.anchorRect = anchorRect
+        self.viewportSize = viewportSize
+        self.safeAreaInsets = safeAreaInsets
+        self.keyboardHeight = keyboardHeight
+        self.itemCount = itemCount
+        self.columns = columns
+        self.maxRowsPerPage = maxRowsPerPage
+        self.maxPages = maxPages
+        self.hasReactionBar = hasReactionBar
+    }
+}
+
+/// `EMPopoverLayoutCalculator` 的输出结果
+public struct EMPopoverLayoutResult: Sendable, Equatable {
+    /// 计算后的浮层卡片矩形（已完成水平钳制、方向翻转与键盘避让）
+    public var cardFrame: CGRect
+    /// 最终弹出方向（`.above` / `.below`）
+    public var placement: EMPopoverPlacement
+    /// 相对 `cardFrame.minX` 的三角箭头中心 X 坐标（对齐锚点中心并钳制在圆角安全范围内）
+    public var arrowCenterX: CGFloat
+    /// 实际展示页数（受 `maxPages` 约束，至少 1）
+    public var pageCount: Int
+    /// 单页可容纳动作数（`columns * effectiveRowsPerPage`）
+    public var itemsPerPage: Int
+    /// 受 `maxPages` 约束后实际展示的动作总数
+    public var visibleItemCount: Int
+    /// 每页实际行数（受短屏高度约束时可能自动压减至 1 行）
+    public var rowsPerPage: Int
+    /// 是否需要显示分页圆点指示器（`pageCount > 1`）
+    public var showsPageControl: Bool
+    /// 避让键盘与底部安全区后的可用底部最大 Y 坐标
+    public var usableBottomY: CGFloat
+    /// 避让顶部安全区后的可用顶部最小 Y 坐标
+    public var usableTopY: CGFloat
+}
+
+/// 无 UI 副作用的纯值 Popover 布局计算器（供 `EMMessagePopoverMenuView` 与单元测试直接复用）
+public enum EMPopoverLayoutCalculator {
+    /// 左右安全留白
+    public static let horizontalPadding: CGFloat = 12
+    /// 上下安全留白
+    public static let verticalPadding: CGFloat = 12
+    /// 卡片与锚点气泡之间的垂直间距（含三角箭头高度）
+    public static let anchorGap: CGFloat = 10
+    /// 单行动作网格高度
+    public static let actionRowHeight: CGFloat = 50
+    /// 行间距
+    public static let actionRowSpacing: CGFloat = 8
+    /// 分页圆点指示器高度
+    public static let pageControlHeight: CGFloat = 18
+    /// 分割线容器高度
+    public static let dividerHeight: CGFloat = 13
+    /// 底部 Reaction 条高度
+    public static let reactionBarHeight: CGFloat = 36
+    /// 卡片内顶部留白
+    public static let cardTopPadding: CGFloat = 10
+    /// 卡片内底部留白
+    public static let cardBottomPadding: CGFloat = 8
+    /// Reaction 条单行最多展示的快捷表情数（超出截断并配合右侧 `+` 按钮）
+    public static let maxQuickReactionsPerRow: Int = 6
+
+    /// 计算 Popover 卡片的最终位置、弹出方向、三角箭头位置与分页参数
+    public static func calculate(_ input: EMPopoverLayoutInput) -> EMPopoverLayoutResult {
+        let viewportWidth = max(input.viewportSize.width, 320)
+        let viewportHeight = max(input.viewportSize.height, 400)
+        let safeCols = max(1, input.columns)
+        let safeMaxPages = max(1, input.maxPages)
+        let rawMaxRows = max(1, input.maxRowsPerPage)
+        let safeItemCount = max(0, input.itemCount)
+
+        // 计算顶部与底部可用边界（同时避让安全区与系统键盘高度）
+        let usableTopY = input.safeAreaInsets.top + verticalPadding
+        let bottomObstruction = max(input.safeAreaInsets.bottom, max(0, input.keyboardHeight))
+        let usableBottomY = max(usableTopY + 80, viewportHeight - bottomObstruction - verticalPadding)
+        let usableTotalHeight = usableBottomY - usableTopY
+
+        // 计算卡片宽度（最大 312pt，小屏按左右留白钳制）
+        let cardWidth = min(312, viewportWidth - horizontalPadding * 2)
+
+        // 短屏或键盘弹出时根据可用高度约束每页行数，防止浮层超出可视区
+        var effectiveMaxRows = rawMaxRows
+        while effectiveMaxRows > 1 {
+            let candidateHeight = estimateCardHeight(
+                itemCount: safeItemCount,
+                columns: safeCols,
+                rowsPerPage: effectiveMaxRows,
+                maxPages: safeMaxPages,
+                hasReactionBar: input.hasReactionBar
+            )
+            if candidateHeight <= usableTotalHeight {
+                break
+            }
+            effectiveMaxRows -= 1
+        }
+
+        let itemsPerPage = safeCols * effectiveMaxRows
+        let maxVisibleItems = itemsPerPage * safeMaxPages
+        let visibleItemCount = min(safeItemCount, maxVisibleItems)
+        let pageCount = visibleItemCount == 0
+            ? 1
+            : min(safeMaxPages, max(1, (visibleItemCount + itemsPerPage - 1) / itemsPerPage))
+        let actualRows = visibleItemCount == 0
+            ? 0
+            : min(effectiveMaxRows, (visibleItemCount + safeCols - 1) / safeCols)
+        let showsPageControl = pageCount > 1
+
+        // 估算最终卡片高度（确保不低于最小可视高度 56pt 且不超过可用总高）
+        let rawCardHeight = estimateCardHeight(
+            itemCount: visibleItemCount,
+            columns: safeCols,
+            rowsPerPage: max(1, actualRows),
+            maxPages: safeMaxPages,
+            hasReactionBar: input.hasReactionBar,
+            forceShowsPageControl: showsPageControl
+        )
+        let cardHeight = min(usableTotalHeight, max(56, rawCardHeight))
+
+        // 水平方向以锚点中心对齐，并钳制在左右留白内
+        var cardX = input.anchorRect.midX - cardWidth / 2
+        cardX = max(horizontalPadding, min(cardX, viewportWidth - horizontalPadding - cardWidth))
+
+        // 垂直方向优先放在气泡上方；上方空间不足则自动翻转至气泡下方
+        let spaceAbove = input.anchorRect.minY - anchorGap - usableTopY
+        let spaceBelow = usableBottomY - (input.anchorRect.maxY + anchorGap)
+
+        let placement: EMPopoverPlacement
+        var cardY: CGFloat
+        if spaceAbove >= cardHeight {
+            placement = .above
+            cardY = input.anchorRect.minY - anchorGap - cardHeight
+        } else if spaceBelow >= cardHeight {
+            placement = .below
+            cardY = input.anchorRect.maxY + anchorGap
+        } else if spaceAbove >= spaceBelow {
+            // 上下都不足（极短屏或超大锚点）时取空间较大的一侧并钳制在可用区间内
+            placement = .above
+            cardY = max(usableTopY, min(input.anchorRect.minY - anchorGap - cardHeight, usableBottomY - cardHeight))
+        } else {
+            placement = .below
+            cardY = max(usableTopY, min(input.anchorRect.maxY + anchorGap, usableBottomY - cardHeight))
+        }
+
+        // 计算相对卡片左边缘的三角箭头中心 X（留出 22pt 圆角安全区）
+        let rawArrowX = input.anchorRect.midX - cardX
+        let arrowCenterX = max(22, min(rawArrowX, cardWidth - 22))
+
+        return EMPopoverLayoutResult(
+            cardFrame: CGRect(x: cardX, y: cardY, width: cardWidth, height: cardHeight),
+            placement: placement,
+            arrowCenterX: arrowCenterX,
+            pageCount: pageCount,
+            itemsPerPage: itemsPerPage,
+            visibleItemCount: visibleItemCount,
+            rowsPerPage: max(1, actualRows),
+            showsPageControl: showsPageControl,
+            usableBottomY: usableBottomY,
+            usableTopY: usableTopY
+        )
+    }
+
+    /// 根据动作行数、分页指示器与 Reaction 条精确估算卡片高度
+    private static func estimateCardHeight(
+        itemCount: Int,
+        columns: Int,
+        rowsPerPage: Int,
+        maxPages: Int,
+        hasReactionBar: Bool,
+        forceShowsPageControl: Bool? = nil
+    ) -> CGFloat {
+        var height = cardTopPadding + cardBottomPadding
+        if itemCount > 0 {
+            let itemsPerPage = max(1, columns * rowsPerPage)
+            let actualRows = min(rowsPerPage, (itemCount + columns - 1) / columns)
+            height += CGFloat(actualRows) * actionRowHeight
+            if actualRows > 1 {
+                height += CGFloat(actualRows - 1) * actionRowSpacing
+            }
+            let pages = min(maxPages, max(1, (itemCount + itemsPerPage - 1) / itemsPerPage))
+            let showDots = forceShowsPageControl ?? (pages > 1)
+            if showDots {
+                height += 4 + pageControlHeight
+            }
+        }
+        if hasReactionBar {
+            if itemCount > 0 {
+                height += dividerHeight
+            }
+            height += reactionBarHeight
+        }
+        return height
+    }
+}
+
+// MARK: - 表情面板与加号面板自适应高度与分页计算器
+
+/// 底部扩展面板（表情面板 / 加号面板）自适应高度与分页计算工具
+public enum EMPanelLayoutCalculator {
+    /// 面板最小高度
+    public static let minPanelHeight: CGFloat = 200
+    /// 面板最大高度
+    public static let maxPanelHeight: CGFloat = 300
+    /// 面板占屏幕高度比例
+    public static let heightRatio: CGFloat = 0.36
+
+    /// 按屏幕高度自适应计算表情面板 / 加号面板高度：`clamp(200, H * 0.36, 300)`
+    public static func adaptivePanelHeight(forScreenHeight screenHeight: CGFloat) -> CGFloat {
+        let raw = floor(screenHeight * heightRatio)
+        return min(maxPanelHeight, max(minPanelHeight, raw))
+    }
+
+    /// 计算加号面板分页结果（默认 `4 × 2 = 8` 项/页，受 `maxPages` 上限约束）
+    public static func plusPanelPagination(
+        itemCount: Int,
+        columns: Int = 4,
+        rows: Int = 2,
+        maxPages: Int = 3
+    ) -> (pageCount: Int, itemsPerPage: Int, visibleItemCount: Int) {
+        let safeCols = max(1, columns)
+        let safeRows = max(1, rows)
+        let safeMaxPages = max(1, maxPages)
+        let itemsPerPage = safeCols * safeRows
+        let safeCount = max(0, itemCount)
+        let visibleItemCount = min(safeCount, itemsPerPage * safeMaxPages)
+        let pageCount = visibleItemCount == 0
+            ? 1
+            : min(safeMaxPages, max(1, (visibleItemCount + itemsPerPage - 1) / itemsPerPage))
+        return (pageCount, itemsPerPage, visibleItemCount)
+    }
+}
+
+// MARK: - 内置 5 列分页网格 Popover 气泡长按菜单
+
+/// 内置 5 列分页网格 Popover 浮层菜单（当 `kit.messageMenuStyle == .popover` 时弹出）：
+/// - 支持 `EMPopoverLayoutCalculator` 动态定位（上方空间不足自动翻转下方、水平钳制、键盘避让、三角箭头精准对齐锚点中心）；
+/// - 超过 10 项（`5 × 2`）自动启用横向分页 `UIScrollView` + `UIPageControl` 圆点指示器，并受 `maxPages`（默认 3）约束；
+/// - 底部 Reaction 快捷条单行最多 6 个表情 + 最右侧 `+` 按钮；
+/// - 弹出时默认收起键盘，并监听 `keyboardWillChangeFrameNotification` 动态避让重算；支持滚动列表时外部调用 `dismiss(animated:)` 平滑关闭。
 @MainActor
 public final class EMMessagePopoverMenuView: UIView {
 
-    /// 快捷 Reaction 默认表情列表
+    /// 快捷 Reaction 默认表情列表（单行最多 6 个 + 右侧 `+` 按钮，默认 5 个与 v0.3.0 兼容）
     public static let defaultQuickReactions: [String] = ["👍", "❤️", "😄", "🤨", "😭"]
 
     /// 每行最大动作列数
     public static let columnsPerRow: Int = 5
 
-    /// 实际展示的可用动作列表（已过滤不可见与禁用项）
+    /// 每页最大行数（默认 2 行，即每页最多 10 项）
+    public static let defaultMaxRowsPerPage: Int = 2
+
+    /// 最大分页数（默认 3 页，即最多展示 30 项）
+    public static let defaultMaxPages: Int = 3
+
+    /// 实际展示的可用动作列表（已过滤不可见/禁用项并受 `maxPages` 上限约束）
     public private(set) var visibleActions: [KitAction] = []
+
+    /// 实际展示的快捷 Reaction 表情列表（最多 6 个）
+    public private(set) var displayedReactions: [String] = []
 
     /// 当前挂载的卡片容器（便于布局与测试检查）
     public let cardView = UIView()
+
+    /// 动作分页滚动容器（便于单测检查分页与总页数）
+    public let actionsScrollView = UIScrollView()
+
+    /// 分页圆点指示器（页数 > 1 时显示）
+    public let pageControl = UIPageControl()
+
+    /// 快捷 Reaction 条容器（包含最多 6 个表情按钮 + 1 个 `+` 按钮）
+    public let reactionBarStack = UIStackView()
+
+    /// 最近一次布局计算结果（供单测直接校验翻转、箭头与分页）
+    public private(set) var lastLayoutResult: EMPopoverLayoutResult?
+
+    /// 是否已经关闭
+    public private(set) var isDismissed: Bool = false
 
     /// 指向锚点气泡的三角箭头图层
     private let arrowLayer = CAShapeLayer()
@@ -30,8 +327,32 @@ public final class EMMessagePopoverMenuView: UIView {
     /// 当前主题配置
     private let theme: EMKitTheme
 
-    /// 快捷 Reaction 表情列表
+    /// 原始快捷 Reaction 表情列表
     public let quickReactions: [String]
+
+    /// 每页最大行数
+    public let maxRowsPerPage: Int
+
+    /// 最大分页数
+    public let maxPages: Int
+
+    /// 弹出时是否默认收起键盘
+    public let dismissKeyboardOnPresent: Bool
+
+    /// 键盘高度变化时是否直接关闭浮层（默认 false：自动重算位置避让键盘）
+    public let dismissOnKeyboardChange: Bool
+
+    /// 点击 Reaction 条右侧 `+` 按钮回调（为空时弹出内置扩展表情选择器）
+    public var onTapMoreReaction: (() -> Void)?
+
+    /// 当前锚点视图弱引用（供键盘高度变化时动态重算位置）
+    private weak var anchorView: UIView?
+
+    /// 当前宿主容器弱引用
+    private weak var hostContainerView: UIView?
+
+    /// 当前记录的键盘高度
+    private var currentKeyboardHeight: CGFloat = 0
 
     /// 动作网格按钮列表（按索引映射到 visibleActions）
     private var actionButtons: [UIControl] = []
@@ -39,7 +360,10 @@ public final class EMMessagePopoverMenuView: UIView {
     /// 快捷表情按钮列表
     private var reactionButtons: [UIButton] = []
 
-    /// 弹出动画与点击遮罩关闭回调
+    /// 动作分页区域高度约束
+    private var actionsScrollHeightConstraint: NSLayoutConstraint?
+
+    /// 关闭回调
     private var onDismiss: (() -> Void)?
 
     /// 初始化 Popover 菜单视图
@@ -47,23 +371,40 @@ public final class EMMessagePopoverMenuView: UIView {
         context: MessageActionContext,
         actions: [KitAction],
         theme: EMKitTheme = .default,
-        quickReactions: [String] = EMMessagePopoverMenuView.defaultQuickReactions
+        quickReactions: [String] = EMMessagePopoverMenuView.defaultQuickReactions,
+        maxRowsPerPage: Int = EMMessagePopoverMenuView.defaultMaxRowsPerPage,
+        maxPages: Int = EMMessagePopoverMenuView.defaultMaxPages,
+        dismissKeyboardOnPresent: Bool = true,
+        dismissOnKeyboardChange: Bool = false
     ) {
         self.actionContext = context
         self.theme = theme
         self.quickReactions = quickReactions
-        // 自动过滤不可见或禁用的动作
-        self.visibleActions = actions.filter { $0.visible && $0.style != .disabled }
+        self.maxRowsPerPage = max(1, maxRowsPerPage)
+        self.maxPages = max(1, maxPages)
+        self.dismissKeyboardOnPresent = dismissKeyboardOnPresent
+        self.dismissOnKeyboardChange = dismissOnKeyboardChange
+        // 自动过滤不可见或禁用动作，并按单页上限 * maxPages 截断
+        let filtered = actions.filter { $0.visible && $0.style != .disabled }
+        let maxTotal = Self.columnsPerRow * self.maxRowsPerPage * self.maxPages
+        self.visibleActions = Array(filtered.prefix(maxTotal))
+        // Reaction 条单行最多展示 6 个表情
+        self.displayedReactions = Array(quickReactions.prefix(EMPopoverLayoutCalculator.maxQuickReactionsPerRow))
         super.init(frame: .zero)
         accessibilityIdentifier = "emkit_message_popover_menu"
         setupUI()
+        registerKeyboardObserver()
     }
 
     required init?(coder: NSCoder) {
         fatalError("不支持 Storyboard 初始化")
     }
 
-    /// 在目标容器视图中锚定消息气泡弹出 5 列网格 Popover 菜单
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    /// 在目标容器视图中锚定消息气泡弹出 5 列分页网格 Popover 菜单
     @discardableResult
     public static func present(
         in containerView: UIView,
@@ -71,23 +412,40 @@ public final class EMMessagePopoverMenuView: UIView {
         context: MessageActionContext,
         actions: [KitAction],
         theme: EMKitTheme = .default,
-        quickReactions: [String] = EMMessagePopoverMenuView.defaultQuickReactions
+        quickReactions: [String] = EMMessagePopoverMenuView.defaultQuickReactions,
+        keyboardHeight: CGFloat = 0,
+        dismissKeyboardOnPresent: Bool = true,
+        maxRowsPerPage: Int = EMMessagePopoverMenuView.defaultMaxRowsPerPage,
+        maxPages: Int = EMMessagePopoverMenuView.defaultMaxPages,
+        onDismiss: (() -> Void)? = nil
     ) -> EMMessagePopoverMenuView {
         // 先移除已有同类型浮层，避免叠加
         containerView.subviews
             .compactMap { $0 as? EMMessagePopoverMenuView }
             .forEach { $0.dismiss(animated: false) }
 
+        // 默认收起键盘，避免键盘遮挡浮层
+        if dismissKeyboardOnPresent {
+            containerView.endEditing(true)
+        }
+
         let menu = EMMessagePopoverMenuView(
             context: context,
             actions: actions,
             theme: theme,
-            quickReactions: quickReactions
+            quickReactions: quickReactions,
+            maxRowsPerPage: maxRowsPerPage,
+            maxPages: maxPages,
+            dismissKeyboardOnPresent: dismissKeyboardOnPresent
         )
+        menu.anchorView = anchorView
+        menu.hostContainerView = containerView
+        menu.currentKeyboardHeight = dismissKeyboardOnPresent ? 0 : keyboardHeight
+        menu.onDismiss = onDismiss
         menu.frame = containerView.bounds
         menu.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         containerView.addSubview(menu)
-        menu.positionCard(relativeTo: anchorView, in: containerView)
+        menu.repositionCard(animated: false)
 
         // 轻盈缩放 + 淡入动效
         menu.cardView.alpha = 0
@@ -101,6 +459,9 @@ public final class EMMessagePopoverMenuView: UIView {
 
     /// 关闭并移除当前 Popover 菜单
     public func dismiss(animated: Bool = true) {
+        guard !isDismissed else { return }
+        isDismissed = true
+        NotificationCenter.default.removeObserver(self)
         let cleanup: () -> Void = {
             self.removeFromSuperview()
             self.onDismiss?()
@@ -152,48 +513,37 @@ public final class EMMessagePopoverMenuView: UIView {
         cardView.addSubview(mainStack)
 
         NSLayoutConstraint.activate([
-            mainStack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: 10),
-            mainStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -8),
+            mainStack.topAnchor.constraint(equalTo: cardView.topAnchor, constant: EMPopoverLayoutCalculator.cardTopPadding),
+            mainStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -EMPopoverLayoutCalculator.cardBottomPadding),
             mainStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 8),
             mainStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -8),
         ])
 
-        // 1. 5 列网格动作区
+        // 1. 横向分页 5 列网格动作区（超 10 项自动分页，带 UIPageControl 圆点）
         if !visibleActions.isEmpty {
-            let gridStack = UIStackView()
-            gridStack.axis = .vertical
-            gridStack.spacing = 8
-            gridStack.accessibilityIdentifier = "emkit_popover_actions_grid"
+            actionsScrollView.isPagingEnabled = true
+            actionsScrollView.showsHorizontalScrollIndicator = false
+            actionsScrollView.delegate = self
+            actionsScrollView.accessibilityIdentifier = "emkit_popover_actions_grid"
+            actionsScrollView.translatesAutoresizingMaskIntoConstraints = false
+            let heightConstraint = actionsScrollView.heightAnchor.constraint(equalToConstant: EMPopoverLayoutCalculator.actionRowHeight)
+            heightConstraint.isActive = true
+            actionsScrollHeightConstraint = heightConstraint
+            mainStack.addArrangedSubview(actionsScrollView)
 
-            let cols = Self.columnsPerRow
-            let totalRows = (visibleActions.count + cols - 1) / cols
-            for row in 0..<totalRows {
-                let rowStack = UIStackView()
-                rowStack.axis = .horizontal
-                rowStack.distribution = .fillEqually
-                rowStack.spacing = 4
-
-                let startIdx = row * cols
-                for col in 0..<cols {
-                    let idx = startIdx + col
-                    if idx < visibleActions.count {
-                        let btn = makeActionItemView(action: visibleActions[idx], index: idx)
-                        actionButtons.append(btn)
-                        rowStack.addArrangedSubview(btn)
-                    } else {
-                        // 末尾不足 5 列时填充透明占位，保持严格 5 列对齐
-                        let spacer = UIView()
-                        spacer.isUserInteractionEnabled = false
-                        rowStack.addArrangedSubview(spacer)
-                    }
-                }
-                gridStack.addArrangedSubview(rowStack)
-            }
-            mainStack.addArrangedSubview(gridStack)
+            pageControl.currentPageIndicatorTintColor = theme.primaryColor
+            pageControl.pageIndicatorTintColor = theme.lineColor
+            pageControl.hidesForSinglePage = true
+            pageControl.isUserInteractionEnabled = false
+            pageControl.accessibilityIdentifier = "emkit_popover_page_control"
+            pageControl.translatesAutoresizingMaskIntoConstraints = false
+            pageControl.heightAnchor.constraint(equalToConstant: EMPopoverLayoutCalculator.pageControlHeight).isActive = true
+            pageControl.isHidden = true
+            mainStack.addArrangedSubview(pageControl)
         }
 
-        // 2. 底部分割线 + 快捷 Reaction 表情条
-        if !quickReactions.isEmpty {
+        // 2. 底部分割线 + 快捷 Reaction 表情条（单行最多 6 个 + 最右侧 `+` 按钮）
+        if !displayedReactions.isEmpty {
             if !visibleActions.isEmpty {
                 let dividerWrapper = UIView()
                 dividerWrapper.translatesAutoresizingMaskIntoConstraints = false
@@ -202,7 +552,7 @@ public final class EMMessagePopoverMenuView: UIView {
                 divider.translatesAutoresizingMaskIntoConstraints = false
                 dividerWrapper.addSubview(divider)
                 NSLayoutConstraint.activate([
-                    dividerWrapper.heightAnchor.constraint(equalToConstant: 13),
+                    dividerWrapper.heightAnchor.constraint(equalToConstant: EMPopoverLayoutCalculator.dividerHeight),
                     divider.leadingAnchor.constraint(equalTo: dividerWrapper.leadingAnchor, constant: 4),
                     divider.trailingAnchor.constraint(equalTo: dividerWrapper.trailingAnchor, constant: -4),
                     divider.centerYAnchor.constraint(equalTo: dividerWrapper.centerYAnchor),
@@ -211,32 +561,88 @@ public final class EMMessagePopoverMenuView: UIView {
                 mainStack.addArrangedSubview(dividerWrapper)
             }
 
-            let reactionStack = UIStackView()
-            reactionStack.axis = .horizontal
-            reactionStack.distribution = .fillEqually
-            reactionStack.alignment = .center
-            reactionStack.spacing = 4
-            reactionStack.accessibilityIdentifier = "emkit_popover_reaction_bar"
+            reactionBarStack.axis = .horizontal
+            reactionBarStack.distribution = .fillEqually
+            reactionBarStack.alignment = .center
+            reactionBarStack.spacing = 2
+            reactionBarStack.accessibilityIdentifier = "emkit_popover_reaction_bar"
 
             let existingReactions = SdkBridge.shared.messageReactions[actionContext.message.messageId]
                 ?? actionContext.message.reactions
                 ?? []
 
-            for (idx, emoji) in quickReactions.enumerated() {
+            for (idx, emoji) in displayedReactions.enumerated() {
                 let isAdded = existingReactions.first(where: { $0.reaction == emoji })?.isAddedBySelf == true
                 let btn = UIButton(type: .system)
                 btn.tag = idx
                 btn.setTitle(emoji, for: .normal)
-                btn.titleLabel?.font = .systemFont(ofSize: 22)
+                btn.titleLabel?.font = .systemFont(ofSize: 21)
                 btn.backgroundColor = isAdded ? theme.primaryColor.withAlphaComponent(0.14) : .clear
                 btn.layer.cornerRadius = 10
                 btn.translatesAutoresizingMaskIntoConstraints = false
-                btn.heightAnchor.constraint(equalToConstant: 36).isActive = true
+                btn.heightAnchor.constraint(equalToConstant: EMPopoverLayoutCalculator.reactionBarHeight).isActive = true
                 btn.addTarget(self, action: #selector(handleTapReaction(_:)), for: .touchUpInside)
                 reactionButtons.append(btn)
-                reactionStack.addArrangedSubview(btn)
+                reactionBarStack.addArrangedSubview(btn)
             }
-            mainStack.addArrangedSubview(reactionStack)
+
+            // 最右侧 `+` 按钮（触发更多表情回应）
+            let moreBtn = UIButton(type: .system)
+            moreBtn.setImage(
+                UIImage(systemName: "plus.circle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .medium)),
+                for: .normal
+            )
+            moreBtn.tintColor = theme.mutedColor
+            moreBtn.layer.cornerRadius = 10
+            moreBtn.accessibilityIdentifier = "emkit_popover_reaction_more"
+            moreBtn.translatesAutoresizingMaskIntoConstraints = false
+            moreBtn.heightAnchor.constraint(equalToConstant: EMPopoverLayoutCalculator.reactionBarHeight).isActive = true
+            moreBtn.addTarget(self, action: #selector(handleTapMoreReaction), for: .touchUpInside)
+            reactionBarStack.addArrangedSubview(moreBtn)
+
+            mainStack.addArrangedSubview(reactionBarStack)
+        }
+    }
+
+    /// 按计算结果重构动作分页网格内容
+    private func rebuildActionPages(layout: EMPopoverLayoutResult) {
+        actionsScrollView.subviews.forEach { $0.removeFromSuperview() }
+        actionButtons.removeAll()
+        guard !visibleActions.isEmpty else { return }
+
+        let pageWidth = max(160, layout.cardFrame.width - 16)
+        let cols = Self.columnsPerRow
+        let rowsPerPage = max(1, layout.rowsPerPage)
+        let itemsPerPage = cols * rowsPerPage
+        let displayCount = min(visibleActions.count, layout.visibleItemCount)
+        let pageCount = max(1, layout.pageCount)
+
+        let gridHeight = CGFloat(rowsPerPage) * EMPopoverLayoutCalculator.actionRowHeight
+            + CGFloat(max(0, rowsPerPage - 1)) * EMPopoverLayoutCalculator.actionRowSpacing
+        actionsScrollHeightConstraint?.constant = gridHeight
+        actionsScrollView.contentSize = CGSize(width: pageWidth * CGFloat(pageCount), height: gridHeight)
+
+        pageControl.numberOfPages = pageCount
+        pageControl.currentPage = 0
+        pageControl.isHidden = !layout.showsPageControl
+
+        let itemWidth = pageWidth / CGFloat(cols)
+        let rowHeight = EMPopoverLayoutCalculator.actionRowHeight
+        let rowSpacing = EMPopoverLayoutCalculator.actionRowSpacing
+
+        for idx in 0..<displayCount {
+            let page = idx / itemsPerPage
+            let inPage = idx % itemsPerPage
+            let row = inPage / cols
+            let col = inPage % cols
+
+            let x = CGFloat(page) * pageWidth + CGFloat(col) * itemWidth
+            let y = CGFloat(row) * (rowHeight + rowSpacing)
+
+            let btn = makeActionItemView(action: visibleActions[idx], index: idx)
+            btn.frame = CGRect(x: x, y: y, width: itemWidth, height: rowHeight)
+            actionButtons.append(btn)
+            actionsScrollView.addSubview(btn)
         }
     }
 
@@ -276,8 +682,6 @@ public final class EMMessagePopoverMenuView: UIView {
         item.addSubview(titleLabel)
 
         NSLayoutConstraint.activate([
-            item.heightAnchor.constraint(equalToConstant: 50),
-
             iconView.topAnchor.constraint(equalTo: item.topAnchor, constant: 6),
             iconView.centerXAnchor.constraint(equalTo: item.centerXAnchor),
             iconView.widthAnchor.constraint(equalToConstant: 22),
@@ -291,67 +695,95 @@ public final class EMMessagePopoverMenuView: UIView {
         return item
     }
 
-    // MARK: - 锚点定位与三角箭头绘制
+    // MARK: - 锚点定位、键盘动态避让与三角箭头绘制
 
-    /// 根据锚点气泡位置计算浮层坐标（优先气泡上方，空间不足自动翻转到下方，防左右越界）
-    private func positionCard(relativeTo anchorView: UIView?, in containerView: UIView) {
-        let containerWidth = max(containerView.bounds.width, 320)
-        let containerHeight = max(containerView.bounds.height, 568)
-        let horizontalPadding: CGFloat = 12
-        let cardWidth = min(312, containerWidth - horizontalPadding * 2)
-
-        // 计算卡片自适应高度
-        let fittingSize = cardView.systemLayoutSizeFitting(
-            CGSize(width: cardWidth, height: UIView.layoutFittingCompressedSize.height),
-            withHorizontalFittingPriority: .required,
-            verticalFittingPriority: .fittingSizeLevel
+    /// 监听键盘高度变化，动态重算浮层位置（或按配置自动关闭）
+    private func registerKeyboardObserver() {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleKeyboardWillChangeFrame(_:)),
+            name: UIResponder.keyboardWillChangeFrameNotification,
+            object: nil
         )
-        let cardHeight = max(fittingSize.height, 56)
+    }
+
+    @objc private func handleKeyboardWillChangeFrame(_ note: Notification) {
+        guard !isDismissed, let containerView = hostContainerView ?? superview else { return }
+        guard let endFrame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        let localFrame = containerView.convert(endFrame, from: nil)
+        let overlap = max(0, containerView.bounds.maxY - localFrame.minY)
+        currentKeyboardHeight = overlap
+        if dismissOnKeyboardChange && overlap > 0 {
+            dismiss(animated: true)
+            return
+        }
+        repositionCard(animated: true)
+    }
+
+    /// 调用 `EMPopoverLayoutCalculator` 重新计算卡片坐标、分页布局与三角箭头
+    public func repositionCard(animated: Bool = false) {
+        guard let containerView = hostContainerView ?? superview else { return }
+        let containerSize = CGSize(
+            width: max(containerView.bounds.width, 320),
+            height: max(containerView.bounds.height, 400)
+        )
 
         // 换算锚点在容器中的坐标
         let anchorRect: CGRect
         if let anchorView, anchorView.window != nil || anchorView.superview != nil {
             anchorRect = anchorView.convert(anchorView.bounds, to: containerView)
         } else {
-            anchorRect = CGRect(x: containerWidth / 2 - 40, y: containerHeight / 2 - 20, width: 80, height: 40)
+            anchorRect = CGRect(
+                x: containerSize.width / 2 - 40,
+                y: containerSize.height / 2 - 20,
+                width: 80,
+                height: 40
+            )
         }
 
-        let safeTop = containerView.safeAreaInsets.top + 12
-        let safeBottom = containerView.safeAreaInsets.bottom + 12
-        let arrowHeight: CGFloat = 8
-        let gap: CGFloat = 10
+        let input = EMPopoverLayoutInput(
+            anchorRect: anchorRect,
+            viewportSize: containerSize,
+            safeAreaInsets: containerView.safeAreaInsets,
+            keyboardHeight: currentKeyboardHeight,
+            itemCount: visibleActions.count,
+            columns: Self.columnsPerRow,
+            maxRowsPerPage: maxRowsPerPage,
+            maxPages: maxPages,
+            hasReactionBar: !displayedReactions.isEmpty
+        )
+        let result = EMPopoverLayoutCalculator.calculate(input)
+        lastLayoutResult = result
+        rebuildActionPages(layout: result)
 
-        // 水平居中对齐锚点，且防左右越界
-        var cardX = anchorRect.midX - cardWidth / 2
-        cardX = max(horizontalPadding, min(cardX, containerWidth - horizontalPadding - cardWidth))
-
-        // 优先放在气泡上方；若顶部空间不够则自动翻转至气泡下方
-        let preferAboveY = anchorRect.minY - cardHeight - gap
-        let pointsDown: Bool
-        var cardY: CGFloat
-        if preferAboveY >= safeTop {
-            pointsDown = true
-            cardY = preferAboveY
+        let applyLayout: () -> Void = {
+            self.cardView.frame = result.cardFrame
+            self.updateArrowPath(result: result)
+        }
+        if animated {
+            UIView.animate(withDuration: 0.2, animations: applyLayout)
         } else {
-            pointsDown = false
-            cardY = min(anchorRect.maxY + gap, containerHeight - safeBottom - cardHeight)
+            applyLayout()
         }
+    }
 
-        cardView.frame = CGRect(x: cardX, y: cardY, width: cardWidth, height: cardHeight)
-
-        // 绘制指向锚点中心 X 的三角箭头
+    /// 绘制指向锚点中心 X 的三角箭头
+    private func updateArrowPath(result: EMPopoverLayoutResult) {
         let arrowWidth: CGFloat = 14
-        let rawArrowX = anchorRect.midX - cardX
-        let arrowCenterX = max(22, min(rawArrowX, cardWidth - 22))
+        let arrowHeight: CGFloat = 8
+        let arrowCenterX = result.arrowCenterX
+        let cardHeight = result.cardFrame.height
+
         let path = UIBezierPath()
-        if pointsDown {
+        switch result.placement {
+        case .above:
             // 卡片在上方，箭头向下指向气泡
             let baseY = cardHeight - 0.5
             path.move(to: CGPoint(x: arrowCenterX - arrowWidth / 2, y: baseY))
             path.addLine(to: CGPoint(x: arrowCenterX, y: baseY + arrowHeight))
             path.addLine(to: CGPoint(x: arrowCenterX + arrowWidth / 2, y: baseY))
             path.close()
-        } else {
+        case .below:
             // 卡片在下方，箭头向上指向气泡
             let baseY: CGFloat = 0.5
             path.move(to: CGPoint(x: arrowCenterX - arrowWidth / 2, y: baseY))
@@ -379,11 +811,39 @@ public final class EMMessagePopoverMenuView: UIView {
     }
 
     @objc private func handleTapReaction(_ sender: UIButton) {
-        guard sender.tag >= 0, sender.tag < quickReactions.count else { return }
-        let emoji = quickReactions[sender.tag]
+        guard sender.tag >= 0, sender.tag < displayedReactions.count else { return }
+        let emoji = displayedReactions[sender.tag]
+        toggleReaction(emoji)
+    }
+
+    @objc private func handleTapMoreReaction() {
+        if let onTapMoreReaction {
+            dismiss(animated: true)
+            onTapMoreReaction()
+            return
+        }
         let ctx = actionContext
         dismiss(animated: true)
+        guard let vc = ctx.viewController ?? ctx.kit.topViewController() else { return }
+        // 默认内置扩展表情选择弹窗
+        let moreEmojis = ["🎉", "👏", "🙏", "👌", "🤝", "😮", "😢", "😡"]
+        let sheet = UIAlertController(title: "更多表情回应", message: nil, preferredStyle: .actionSheet)
+        for emoji in moreEmojis {
+            sheet.addAction(UIAlertAction(title: emoji, style: .default) { _ in
+                Self.performToggleReaction(emoji, context: ctx)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        vc.present(sheet, animated: true)
+    }
 
+    private func toggleReaction(_ emoji: String) {
+        let ctx = actionContext
+        dismiss(animated: true)
+        Self.performToggleReaction(emoji, context: ctx)
+    }
+
+    private static func performToggleReaction(_ emoji: String, context ctx: MessageActionContext) {
         let existing = SdkBridge.shared.messageReactions[ctx.message.messageId] ?? ctx.message.reactions ?? []
         let alreadyAdded = existing.first(where: { $0.reaction == emoji })?.isAddedBySelf == true
         Task { @MainActor in
@@ -408,5 +868,12 @@ public final class EMMessagePopoverMenuView: UIView {
                 }
             }
         }
+    }
+}
+
+extension EMMessagePopoverMenuView: UIScrollViewDelegate {
+    public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        let width = max(scrollView.bounds.width, 1)
+        pageControl.currentPage = Int(round(scrollView.contentOffset.x / width))
     }
 }

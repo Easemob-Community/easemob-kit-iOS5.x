@@ -437,6 +437,21 @@ extension ConversationListViewController: UITableViewDataSource, UITableViewDele
     public func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         let conv = filteredConversations[indexPath.row]
+        // 点击进入会话时立即清零内存未读数，消除红点角标零延迟，并异步同步 SDK 标已读
+        if conv.unreadCount > 0 {
+            SdkBridge.shared.clearConversationUnreadLocally(conversationId: conv.conversationId)
+            let markCtx = kit.makeInternalCtx(flowName: PageIds.conversationList)
+            let targetId = conv.conversationId
+            let targetType = conv.type
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                try? await self.kit.run(
+                    Ops.conversationMarkRead,
+                    ConversationMarkReadInput(conversationId: targetId, type: targetType),
+                    ctx: markCtx
+                )
+            }
+        }
         if let onSelectConversation {
             onSelectConversation(conv)
             return

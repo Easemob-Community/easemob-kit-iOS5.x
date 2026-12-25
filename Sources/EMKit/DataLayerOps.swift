@@ -27,6 +27,7 @@ extension Kit {
             BuiltinPinPlugin(),
             BuiltinForwardPlugin(),
             BuiltinReportPlugin(),
+            EMKitNoticePlugin(),
         ]
         try? installPlugins(builtins)
         if !config.plugins.isEmpty {
@@ -55,6 +56,7 @@ extension Kit {
             BuiltinPinPlugin(),
             BuiltinForwardPlugin(),
             BuiltinReportPlugin(),
+            EMKitNoticePlugin(),
         ]
         try installPlugins(builtins)
         if !config.plugins.isEmpty {
@@ -187,6 +189,19 @@ extension Kit {
         register(Ops.messageDownloadAttachment, ownerId: "kit") { input, _ in
             let localPath = try await SdkBridge.shared.downloadAttachment(messageId: input.messageId)
             return MessageDownloadAttachmentOutput(localPath: localPath)
+        }
+
+        register(Ops.messageInsertNotice, ownerId: "kit") { input, _ in
+            // 写入系统灰条消息到内存数据层，并在 SDK 已登录时尝试本地落库
+            let msg = await MainActor.run {
+                SdkBridge.shared.insertNoticeMessage(
+                    conversationId: input.conversationId,
+                    conversationType: input.conversationType,
+                    notice: input.notice,
+                    timestamp: input.timestamp
+                )
+            }
+            return MessageInsertNoticeOutput(message: msg)
         }
 
         // MARK: Contact

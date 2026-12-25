@@ -215,31 +215,62 @@ public final class BuiltinCardPlugin: EmPlugin {
     public func install(api: EmPluginAPI) throws {
         try api.registerMessageRenderer(for: MessageTypeIds.userCard) { message in
             guard let card = message.card else { return nil }
+            // 名片卡片强制固定宽度 232pt、固定高度 68pt，昵称与副标题均单行尾部省略防撑爆
             let container = UIView()
-            container.backgroundColor = .secondarySystemBackground
+            container.backgroundColor = Kit.shared.theme.surfaceColor
             container.layer.cornerRadius = 12
+            container.layer.borderWidth = 0.8
+            container.layer.borderColor = Kit.shared.theme.lineColor.cgColor
+            container.clipsToBounds = true
+            container.accessibilityIdentifier = "emkit_user_card_bubble"
+
+            let avatar = EMAvatarView()
+            let displayName = (card.nickname?.isEmpty == false) ? card.nickname! : card.userId
+            avatar.configure(
+                name: displayName,
+                seed: card.userId,
+                avatarUrl: card.avatarUrl,
+                cornerRadius: Kit.shared.theme.avatarCornerRadius,
+                fontSize: 15
+            )
+            avatar.translatesAutoresizingMaskIntoConstraints = false
 
             let titleLabel = UILabel()
-            titleLabel.text = card.nickname ?? card.userId
-            titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
-            titleLabel.textColor = .label
+            titleLabel.text = displayName
+            titleLabel.font = .systemFont(ofSize: 14.5, weight: .semibold)
+            titleLabel.textColor = Kit.shared.theme.incomingTextColor
+            titleLabel.numberOfLines = 1
+            titleLabel.lineBreakMode = .byTruncatingTail
+            titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
             let subLabel = UILabel()
             subLabel.text = "个人名片 · \(card.userId)"
-            subLabel.font = .systemFont(ofSize: 12)
-            subLabel.textColor = .secondaryLabel
+            subLabel.font = .systemFont(ofSize: 11.5)
+            subLabel.textColor = Kit.shared.theme.mutedColor
+            subLabel.numberOfLines = 1
+            subLabel.lineBreakMode = .byTruncatingTail
+            subLabel.translatesAutoresizingMaskIntoConstraints = false
 
-            let stack = UIStackView(arrangedSubviews: [titleLabel, subLabel])
-            stack.axis = .vertical
-            stack.spacing = 4
-            stack.translatesAutoresizingMaskIntoConstraints = false
-            container.addSubview(stack)
+            container.addSubview(avatar)
+            container.addSubview(titleLabel)
+            container.addSubview(subLabel)
 
             NSLayoutConstraint.activate([
-                stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
-                stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10),
-                stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
-                stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
+                container.widthAnchor.constraint(equalToConstant: 232),
+                container.heightAnchor.constraint(equalToConstant: 68),
+
+                avatar.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
+                avatar.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+                avatar.widthAnchor.constraint(equalToConstant: 42),
+                avatar.heightAnchor.constraint(equalToConstant: 42),
+
+                titleLabel.topAnchor.constraint(equalTo: container.topAnchor, constant: 14),
+                titleLabel.leadingAnchor.constraint(equalTo: avatar.trailingAnchor, constant: 10),
+                titleLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
+
+                subLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 5),
+                subLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+                subLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
             ])
             return container
         }

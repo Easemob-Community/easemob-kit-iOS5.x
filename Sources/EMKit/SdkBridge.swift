@@ -499,7 +499,19 @@ public final class SdkBridge: NSObject {
         await loadConversationListFromSdk()
     }
 
+    /// 立即在内存数据层清零指定会话的未读数并刷新会话列表监听者（点击进入会话时零延迟消除红点）
+    public func clearConversationUnreadLocally(conversationId: String) {
+        guard let idx = conversations.firstIndex(where: { $0.conversationId == conversationId }) else { return }
+        if conversations[idx].unreadCount != 0 {
+            conversations[idx].unreadCount = 0
+            notifyConversationListeners()
+        }
+    }
+
     public func markConversationRead(conversationId: String) async throws {
+        // 先立即清零内存未读数，确保点击进入会话时未读角标瞬间消失
+        clearConversationUnreadLocally(conversationId: conversationId)
+        guard EMClient.shared().isLoggedIn else { return }
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             EMClient.shared().chatManager?.clearConversationUnreadMessageCount(conversationId) { error in
                 if let error {
@@ -509,10 +521,110 @@ public final class SdkBridge: NSObject {
                 }
             }
         }
-        if let idx = conversations.firstIndex(where: { $0.conversationId == conversationId }) {
-            conversations[idx].unreadCount = 0
-            notifyConversationListeners()
+    }
+
+    /// 标记指定语音消息为已听（置 `isListened = true` 立即消除未听小红点，并同步更新 SDK 本地消息状态）
+    public func markVoiceMessageListened(conversationId: String, messageId: String) {
+        if var window = messageWindows[conversationId],
+           let idx = window.firstIndex(where: { $0.messageId == messageId || $0.localId == messageId }) {
+            if window[idx].isListened != true {
+                window[idx].isListened = true
+                messageWindows[conversationId] = window
+                notifyMessageListeners(conversationId: conversationId)
+            }
         }
+        // 若 SDK 本地存在对应消息，同步更新其 isListened 持久化标记
+        if EMClient.shared().isLoggedIn,
+           let sdkMsg = EMClient.shared().chatManager?.getMessageWithMessageId(messageId) {
+            sdkMsg.isListened = true
+        }
+    }
+
+    /// 写入一条本地系统灰条消息到内存数据层，并在 SDK 已登录时尝试插入本地会话数据库
+    @discardableResult
+    public func insertNoticeMessage(
+        conversationId: String,
+        conversationType: ConversationType,
+        notice: NoticeBody,
+        timestamp: Int? = nil
+    ) -> Message {
+        let ts = timestamp ?? Int(Date().timeIntervalSince1970 * 1000)
+        var msg = Message.makeNotice(
+            conversationId: conversationId,
+            conversationType: conversationType,
+            from: "system",
+            to: conversationId,
+            notice: notice,
+            timestamp: ts
+        )
+
+        // 若环信 SDK 已登录，尝试将自定义 notice 消息本地落库
+        if EMClient.shared().isLoggedIn,
+           let sdkConv = EMClient.shared().chatManager?.getConversation(
+               conversationId,
+               type: conversationType == .group ? .groupChat : .chat,
+               createIfNotExist: true
+           ) {
+            var customExt: [String: String] = [
+                NoticeCodec.fallbackKey: notice.plainText,
+            ]
+            if let encoded = NoticeCodec.encode(notice) {
+                customExt[NoticeCodec.bodyKey] = encoded
+            }
+            let body = EMCustomMessageBody(event: MessageTypeIds.notice, customExt: customExt)
+            let sdkMsg = EMChatMessage(
+                conversationID: conversationId,
+                from: "system",
+                to: conversationId,
+                body: body,
+                ext: nil
+            )
+            sdkMsg.chatType = conversationType == .group ? .groupChat : .chat
+            sdkMsg.direction = .receive
+            sdkMsg.status = .succeed
+            sdkMsg.timestamp = Int64(ts)
+            sdkMsg.localTime = Int64(ts)
+            var err: EMError?
+            sdkConv.insert(sdkMsg, error: &err)
+            if err == nil {
+                msg.messageId = sdkMsg.messageId
+                msg.localId = sdkMsg.messageId
+            }
+        }
+
+        // 幂等写入内存消息窗口
+        var window = messageWindows[conversationId] ?? []
+        upsertMessage(&window, message: msg)
+        messageWindows[conversationId] = sortMessages(window)
+        notifyMessageListeners(conversationId: conversationId)
+
+        // 同步更新会话列表的最后一条消息预览（不增加未读数）
+        if let idx = conversations.firstIndex(where: { $0.conversationId == conversationId }) {
+            conversations[idx].lastMessage = msg
+            if ts >= conversations[idx].lastMessageAt {
+                conversations[idx].lastMessageAt = ts
+            }
+        } else {
+            let cachedUser = conversationType == .single ? userCache[conversationId] : nil
+            let cachedGroup = conversationType == .group ? groups.first(where: { $0.groupId == conversationId }) : nil
+            conversations.append(Conversation(
+                conversationId: conversationId,
+                type: conversationType,
+                unreadCount: 0,
+                lastMessage: msg,
+                lastMessageAt: ts,
+                isPinned: false,
+                isMuted: mutedConversationIds.contains(conversationId),
+                name: cachedGroup?.name ?? cachedUser?.nickname,
+                avatarUrl: cachedUser?.avatarUrl
+            ))
+        }
+        conversations.sort { a, b in
+            if a.isPinned != b.isPinned { return a.isPinned }
+            return a.lastMessageAt > b.lastMessageAt
+        }
+        notifyConversationListeners()
+        return msg
     }
 
     public func setConversationPinned(conversationId: String, isPinned: Bool) async throws {
@@ -717,6 +829,19 @@ public final class SdkBridge: NSObject {
                 compatibleText: combine.compatibleText ?? "[聊天记录] 请升级客户端查看",
                 messageIdList: idList
             )
+        case .notice:
+            // 系统灰条消息编码为自定义 notice 消息体
+            let notice = msg.notice ?? NoticeBody(
+                segments: [NoticeSegment(kind: .text, text: msg.text ?? "")],
+                fallbackText: msg.text
+            )
+            var customExt: [String: String] = [
+                NoticeCodec.fallbackKey: notice.plainText,
+            ]
+            if let encoded = NoticeCodec.encode(notice) {
+                customExt[NoticeCodec.bodyKey] = encoded
+            }
+            return EMCustomMessageBody(event: MessageTypeIds.notice, customExt: customExt)
         }
     }
 
@@ -1370,6 +1495,7 @@ public final class SdkBridge: NSObject {
         var location: Location? = nil
         var card: UserCard? = nil
         var combine: CombineBody? = nil
+        var notice: NoticeBody? = nil
         var translation: TranslationResult? = translations[sdkMsg.messageId]
 
         switch sdkMsg.body {
@@ -1457,6 +1583,11 @@ public final class SdkBridge: NSObject {
                     nickname: b.customExt["nickname"],
                     avatarUrl: b.customExt["avatar"]
                 )
+            } else if b.event == MessageTypeIds.notice {
+                // 解析本地/远端系统灰条自定义消息
+                msgType = .notice
+                notice = NoticeCodec.decode(from: b.customExt)
+                text = notice?.plainText
             } else {
                 msgType = .text
                 // 保留自定义事件名与 customExt 字段，供宿主按 customEvent 注册全局消息气泡渲染器
@@ -1534,7 +1665,9 @@ public final class SdkBridge: NSObject {
             localTimestamp: localTs > 0 ? localTs : ts,
             status: status,
             direction: direction,
-            ext: extMap
+            ext: extMap,
+            notice: notice,
+            isListened: msgType == .voice ? sdkMsg.isListened : nil
         )
     }
 }
@@ -1621,8 +1754,29 @@ extension SdkBridge: EMChatManagerDelegate {
             guard let self else { return }
             for info in aRecallMessagesInfo {
                 let msgId = info.recallMessageId
+                let recallBy = info.recallBy
+                // 先记录所属会话信息，便于撤回后派发系统灰条事件
+                var targetConvId: String? = info.recallMessage?.conversationId
+                var targetConvType: ConversationType = (info.recallMessage?.chatType == .groupChat) ? .group : .single
+                if targetConvId == nil, let found = self.findMessage(messageId: msgId) {
+                    targetConvId = found.conversationId
+                    targetConvType = found.conversationType
+                }
                 for (convId, _) in self.messageWindows {
                     self.removeMessageFromWindow(conversationId: convId, messageId: msgId)
+                }
+                if let convId = targetConvId, !convId.isEmpty {
+                    NotificationCenter.default.post(
+                        name: EMKitChatNotifications.sdkNoticeEvent,
+                        object: nil,
+                        userInfo: [
+                            "kind": "recall",
+                            "conversationId": convId,
+                            "conversationType": targetConvType.rawValue,
+                            "userId": recallBy,
+                            "messageId": msgId,
+                        ]
+                    )
                 }
             }
             await self.loadConversationListFromSdk()
@@ -1712,6 +1866,17 @@ extension SdkBridge: EMContactManagerDelegate {
     nonisolated public func friendshipDidAdd(byUser aUsername: String) {
         Task { @MainActor [weak self] in
             self?.loadContactsFromLocal()
+            // 通知 builtin.notice 插件自动写入添加好友提示灰条（内置防本端双写去重）
+            NotificationCenter.default.post(
+                name: EMKitChatNotifications.sdkNoticeEvent,
+                object: nil,
+                userInfo: [
+                    "kind": "friendAdded",
+                    "conversationId": aUsername,
+                    "conversationType": ConversationType.single.rawValue,
+                    "userId": aUsername,
+                ]
+            )
         }
     }
 

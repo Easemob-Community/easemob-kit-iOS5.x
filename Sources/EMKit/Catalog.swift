@@ -1,5 +1,5 @@
 // 由 tools/catalog/gen.mjs 根据 spec/catalog.json 生成，请勿手工修改。
-// catalog version 0.3.0
+// catalog version 0.4.0
 
 import Foundation
 
@@ -46,6 +46,7 @@ public enum MessageType: String, CaseIterable, Sendable {
     case location = "location"
     case userCard = "userCard"
     case combine = "combine"
+    case notice = "notice"
 }
 
 /// 消息状态
@@ -74,6 +75,13 @@ public enum ContactRequestStatus: String, CaseIterable, Sendable {
     case pending = "pending"
     case accepted = "accepted"
     case declined = "declined"
+}
+
+/// 系统灰条提示消息中的富文本片段类型
+public enum NoticeSegmentKind: String, CaseIterable, Sendable {
+    case text = "text"
+    case user = "user"
+    case action = "action"
 }
 
 /// 会话
@@ -127,8 +135,10 @@ public struct Message: Sendable, Equatable {
     public var status: MessageStatus
     public var direction: MessageDirection
     public var ext: [String: String]
+    public var notice: NoticeBody?
+    public var isListened: Bool?
 
-    public init(messageId: String, localId: String, conversationId: String, conversationType: ConversationType, from: String, to: String, type: MessageType, text: String? = nil, attachment: Attachment? = nil, location: Location? = nil, card: UserCard? = nil, combine: CombineBody? = nil, quote: QuoteRef? = nil, isEdited: Bool? = nil, editedAt: Int? = nil, isPinned: Bool? = nil, reactions: [ReactionItem]? = nil, threadInfo: ChatThreadInfo? = nil, translation: TranslationResult? = nil, timestamp: Int, localTimestamp: Int, status: MessageStatus, direction: MessageDirection, ext: [String: String]) {
+    public init(messageId: String, localId: String, conversationId: String, conversationType: ConversationType, from: String, to: String, type: MessageType, text: String? = nil, attachment: Attachment? = nil, location: Location? = nil, card: UserCard? = nil, combine: CombineBody? = nil, quote: QuoteRef? = nil, isEdited: Bool? = nil, editedAt: Int? = nil, isPinned: Bool? = nil, reactions: [ReactionItem]? = nil, threadInfo: ChatThreadInfo? = nil, translation: TranslationResult? = nil, timestamp: Int, localTimestamp: Int, status: MessageStatus, direction: MessageDirection, ext: [String: String], notice: NoticeBody? = nil, isListened: Bool? = nil) {
         self.messageId = messageId
         self.localId = localId
         self.conversationId = conversationId
@@ -153,6 +163,8 @@ public struct Message: Sendable, Equatable {
         self.status = status
         self.direction = direction
         self.ext = ext
+        self.notice = notice
+        self.isListened = isListened
     }
 }
 
@@ -408,6 +420,36 @@ public struct ForwardTarget: Sendable, Equatable {
     public init(conversationId: String, type: ConversationType) {
         self.conversationId = conversationId
         self.type = type
+    }
+}
+
+/// 系统灰条提示消息中的单个片段（普通文本 / 可点击高亮用户 / 可点击高亮动作）
+public struct NoticeSegment: Sendable, Equatable {
+    public var kind: NoticeSegmentKind
+    public var text: String
+    public var userId: String?
+    public var actionId: String?
+    public var payload: [String: String]?
+
+    public init(kind: NoticeSegmentKind, text: String, userId: String? = nil, actionId: String? = nil, payload: [String: String]? = nil) {
+        self.kind = kind
+        self.text = text
+        self.userId = userId
+        self.actionId = actionId
+        self.payload = payload
+    }
+}
+
+/// 系统灰条提示消息体（自定义消息 notice，居中无头像灰底胶囊）
+public struct NoticeBody: Sendable, Equatable {
+    public var templateId: String?
+    public var segments: [NoticeSegment]
+    public var fallbackText: String?
+
+    public init(templateId: String? = nil, segments: [NoticeSegment], fallbackText: String? = nil) {
+        self.templateId = templateId
+        self.segments = segments
+        self.fallbackText = fallbackText
     }
 }
 
@@ -1336,6 +1378,30 @@ public struct DialogConfirmOutput: Sendable, Equatable {
     }
 }
 
+/// message.insertNotice 的输入
+public struct MessageInsertNoticeInput: Sendable, Equatable {
+    public var conversationId: String
+    public var conversationType: ConversationType
+    public var notice: NoticeBody
+    public var timestamp: Int?
+
+    public init(conversationId: String, conversationType: ConversationType, notice: NoticeBody, timestamp: Int? = nil) {
+        self.conversationId = conversationId
+        self.conversationType = conversationType
+        self.notice = notice
+        self.timestamp = timestamp
+    }
+}
+
+/// message.insertNotice 的输出
+public struct MessageInsertNoticeOutput: Sendable, Equatable {
+    public var message: Message
+
+    public init(message: Message) {
+        self.message = message
+    }
+}
+
 /// contact.addFlow 的输入
 public struct ContactAddFlowInput: Sendable, Equatable {
     public var userId: String
@@ -2081,6 +2147,21 @@ public struct MessageAvatarLongPressPayload: Sendable, Equatable {
     }
 }
 
+/// message.noticeEntityTap 的载荷
+public struct MessageNoticeEntityTapPayload: Sendable, Equatable {
+    public var conversationId: String
+    public var conversationType: ConversationType
+    public var messageId: String
+    public var segment: NoticeSegment
+
+    public init(conversationId: String, conversationType: ConversationType, messageId: String, segment: NoticeSegment) {
+        self.conversationId = conversationId
+        self.conversationType = conversationType
+        self.messageId = messageId
+        self.segment = segment
+    }
+}
+
 /// flow.completed 的载荷
 public struct FlowCompletedPayload: Sendable, Equatable {
     public var flow: String
@@ -2306,6 +2387,7 @@ public enum Ops {
     public static let locationView = Op<LocationViewInput, Void>("location.view")
     public static let voiceRecord = Op<VoiceRecordInput, VoiceRecordOutput>("voice.record")
     public static let dialogConfirm = Op<DialogConfirmInput, DialogConfirmOutput>("dialog.confirm")
+    public static let messageInsertNotice = Op<MessageInsertNoticeInput, MessageInsertNoticeOutput>("message.insertNotice")
     public static let contactAddFlow = Op<ContactAddFlowInput, Void>("contact.addFlow")
     public static let contactRemoveFlow = Op<ContactRemoveFlowInput, Void>("contact.removeFlow")
     public static let conversationDeleteFlow = Op<ConversationDeleteFlowInput, Void>("conversation.deleteFlow")
@@ -2358,6 +2440,7 @@ public enum Intents {
     public static let chatPinnedBannerTap = Intent<ChatPinnedBannerTapPayload>("chat.pinnedBannerTap")
     public static let groupDetailThreadsTap = Intent<GroupDetailThreadsTapPayload>("groupDetail.threadsTap")
     public static let messageAvatarLongPress = Intent<MessageAvatarLongPressPayload>("messageAvatar.longPress")
+    public static let messageNoticeEntityTap = Intent<MessageNoticeEntityTapPayload>("message.noticeEntityTap")
 }
 
 public enum PageIds {
@@ -2489,6 +2572,8 @@ public enum SlotIds {
     public static let groupDetailSections = "group.detailSections"
     /// 会话列表、聊天区未选态或搜索无结果的统一空态插槽
     public static let listEmptyState = "list.emptyState"
+    /// 消息列表整行渲染插槽（无头像与气泡壳，可用于接管系统灰条或自定义全宽卡片）
+    public static let messageItem = "message.item"
 }
 
 public enum ActionListIds {
@@ -2527,6 +2612,8 @@ public enum MessageTypeIds {
     public static let userCard = "userCard"
     /// 合并转发消息，预览为 [聊天记录]
     public static let combine = "combine"
+    /// 系统灰条提示消息（居中无头像，支持高亮可点击人名/动作片段）
+    public static let notice = "notice"
 }
 
 public enum BuiltinPluginIds {

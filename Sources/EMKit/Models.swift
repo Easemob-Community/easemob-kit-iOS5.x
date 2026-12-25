@@ -4,8 +4,8 @@ import UIKit
 
 /// EMKit 版本号常量
 public enum EMKitVersion {
-    /// 当前语义化版本（0.4.0：同步 Catalog v0.3.0，全面升级 5 大新插槽、Theme Token、Popover 气泡菜单、上下文消息渲染器与插件布局配置）
-    public static let current = "0.4.0"
+    /// 当前语义化版本（0.4.1：同步 Catalog v0.4.0，新增 builtin.notice 居中灰条与点击高亮、Popover 动态避让与分页、未读清零与语音红点、文件卡片固定尺寸与中间省略）
+    public static let current = "0.4.1"
 }
 
 // MARK: - Catalog 模型便利扩展
@@ -190,6 +190,42 @@ public extension Message {
         )
     }
 
+    /// 便捷构造系统灰条提示消息（type = notice，居中无头像灰底胶囊）
+    static func makeNotice(
+        messageId: String = "notice_\(UUID().uuidString)",
+        conversationId: String,
+        conversationType: ConversationType,
+        from: String = "system",
+        to: String = "",
+        notice: NoticeBody,
+        timestamp: Int = Int(Date().timeIntervalSince1970 * 1000),
+        ext: [String: String] = [:]
+    ) -> Message {
+        // 拼接全部片段纯文本作为兜底文本与搜索文本
+        let plainText = notice.plainText
+        return Message(
+            messageId: messageId,
+            localId: messageId,
+            conversationId: conversationId,
+            conversationType: conversationType,
+            from: from,
+            to: to.isEmpty ? conversationId : to,
+            type: .notice,
+            text: plainText,
+            attachment: nil,
+            location: nil,
+            card: nil,
+            combine: nil,
+            timestamp: timestamp,
+            localTimestamp: timestamp,
+            status: .received,
+            direction: .receive,
+            ext: ext,
+            notice: notice,
+            isListened: nil
+        )
+    }
+
     /// 生成会话列表预览文案
     var previewText: String {
         switch type {
@@ -210,6 +246,147 @@ public extension Message {
             return "[名片] \(card?.nickname ?? card?.userId ?? "")"
         case .combine:
             return "[聊天记录]"
+        case .notice:
+            // 系统灰条预览直接拼接 segments 纯文本，为空时回退 fallbackText 或 text
+            if let notice {
+                let joined = notice.plainText
+                if !joined.isEmpty { return joined }
+            }
+            return text ?? "[系统提示]"
+        }
+    }
+}
+
+// MARK: - NoticeBody 便利扩展与编解码器
+
+public extension NoticeBody {
+    /// 将 `segments` 按顺序拼接为纯文本；若片段为空则回退 `fallbackText`
+    var plainText: String {
+        let joined = segments.map(\.text).joined()
+        if !joined.isEmpty { return joined }
+        return fallbackText ?? ""
+    }
+}
+
+/// 负责 `NoticeBody` 与自定义消息 `customExt` 之间的 JSON 双向编解码
+public enum NoticeCodec {
+    /// 存入自定义消息 `customExt` 的 JSON 字段键名
+    public static let bodyKey = "noticeBody"
+    /// 存入自定义消息 `customExt` 的兜底纯文本键名
+    public static let fallbackKey = "fallbackText"
+
+    /// 将 `NoticeBody` 编码为 JSON 字符串
+    public static func encode(_ notice: NoticeBody) -> String? {
+        // 逐个转换片段为字典结构
+        let segDicts: [[String: Any]] = notice.segments.map { seg in
+            var dict: [String: Any] = [
+                "kind": seg.kind.rawValue,
+                "text": seg.text,
+            ]
+            if let userId = seg.userId { dict["userId"] = userId }
+            if let actionId = seg.actionId { dict["actionId"] = actionId }
+            if let payload = seg.payload, !payload.isEmpty { dict["payload"] = payload }
+            return dict
+        }
+        var root: [String: Any] = ["segments": segDicts]
+        if let templateId = notice.templateId { root["templateId"] = templateId }
+        if let fallbackText = notice.fallbackText { root["fallbackText"] = fallbackText }
+        guard let data = try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys]) else {
+            return nil
+        }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// 从自定义消息 `customExt` 字典解码 `NoticeBody`
+    public static func decode(from customExt: [String: String]?) -> NoticeBody? {
+        guard let customExt else { return nil }
+        if let jsonStr = customExt[bodyKey], let body = decode(fromJsonString: jsonStr) {
+            return body
+        }
+        if let fallback = customExt[fallbackKey], !fallback.isEmpty {
+            return NoticeBody(
+                templateId: nil,
+                segments: [NoticeSegment(kind: .text, text: fallback)],
+                fallbackText: fallback
+            )
+        }
+        return nil
+    }
+
+    /// 从 JSON 字符串解码 `NoticeBody`
+    public static func decode(fromJsonString jsonStr: String) -> NoticeBody? {
+        guard let data = jsonStr.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        let templateId = root["templateId"] as? String
+        let fallbackText = root["fallbackText"] as? String
+        let rawSegments = root["segments"] as? [[String: Any]] ?? []
+        let segments: [NoticeSegment] = rawSegments.compactMap { item in
+            let text = (item["text"] as? String) ?? ""
+            let rawKind = (item["kind"] as? String) ?? NoticeSegmentKind.text.rawValue
+            let kind = NoticeSegmentKind(rawValue: rawKind) ?? .text
+            let userId = item["userId"] as? String
+            let actionId = item["actionId"] as? String
+            let payload = item["payload"] as? [String: String]
+            return NoticeSegment(kind: kind, text: text, userId: userId, actionId: actionId, payload: payload)
+        }
+        if segments.isEmpty, let fallbackText, !fallbackText.isEmpty {
+            return NoticeBody(
+                templateId: templateId,
+                segments: [NoticeSegment(kind: .text, text: fallbackText)],
+                fallbackText: fallbackText
+            )
+        }
+        return NoticeBody(templateId: templateId, segments: segments, fallbackText: fallbackText)
+    }
+}
+
+// MARK: - 文件名保留扩展名中间省略工具
+
+/// 文本截断与省略工具集（用于文件气泡等单行防撑爆场景）
+public enum EMTextTruncator {
+    /// 对超长文件名做保留扩展名的中间省略（例如 `2026_Q4_fin...report.pdf`）
+    /// - Parameters:
+    ///   - fileName: 原始文件名
+    ///   - maxLength: 允许保留的最大字符数（默认 24，低于 8 自动钳制为 8）
+    /// - Returns: 省略后的单行安全文件名，始终保留完整扩展名（若存在）
+    public static func middleTruncateFileName(_ fileName: String, maxLength: Int = 24) -> String {
+        // 清理换行符确保单行展示
+        let singleLine = fileName
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let limit = max(8, maxLength)
+        guard singleLine.count > limit else { return singleLine }
+
+        let ns = singleLine as NSString
+        let ext = ns.pathExtension
+        let hasValidExt = !ext.isEmpty && ext.count <= 10 && singleLine.count > ext.count + 2
+        let ellipsis = "..."
+
+        if hasValidExt {
+            // 保留「.扩展名」与扩展名前少量尾部字符，前半段取剩余长度
+            let extSuffix = ".\(ext)"
+            let stem = ns.deletingPathExtension
+            let availableForStem = limit - extSuffix.count - ellipsis.count
+            if availableForStem >= 4 {
+                let tailKeep = min(4, max(2, availableForStem / 3))
+                let headKeep = max(2, availableForStem - tailKeep)
+                let head = String(stem.prefix(headKeep))
+                let tail = String(stem.suffix(tailKeep))
+                return "\(head)\(ellipsis)\(tail)\(extSuffix)"
+            } else {
+                // 极端短上限：至少保留 2 个前缀字符 + 省略号 + 扩展名
+                let head = String(stem.prefix(max(1, limit - extSuffix.count - ellipsis.count)))
+                return "\(head)\(ellipsis)\(extSuffix)"
+            }
+        } else {
+            // 无扩展名时对称中间省略
+            let available = max(2, limit - ellipsis.count)
+            let headKeep = (available + 1) / 2
+            let tailKeep = available - headKeep
+            return "\(String(singleLine.prefix(headKeep)))\(ellipsis)\(String(singleLine.suffix(tailKeep)))"
         }
     }
 }
@@ -397,6 +574,8 @@ public enum EMKitChatNotifications {
     public static let scrollToMessage = Notification.Name("EMKit.Chat.ScrollToMessage")
     /// 请求聊天页进入多选模式并预选某条消息（userInfo: ["conversationId": String, "messageId": String]）
     public static let enterMultiSelect = Notification.Name("EMKit.Chat.EnterMultiSelect")
+    /// SDK 远端系统事件通知（供 `builtin.notice` 自动插入灰条，userInfo 含 kind / conversationId / conversationType / userId 等）
+    public static let sdkNoticeEvent = Notification.Name("EMKit.Sdk.NoticeEvent")
 }
 
 // MARK: - 统一动作模型（六端一致）

@@ -17,8 +17,14 @@ public final class ComposerPlusGridView: UIView {
 
     /// 每行图标个数（默认 4）
     public let columnsPerRow: Int = 4
-    /// 每页行数（默认 2）
+    /// 每页行数（默认 2，即 4 × 2 = 8 项/页）
     public let rowsPerPage: Int = 2
+    /// 允许的最大分页数（默认 3 页，超出页数上限的入口自动截断）
+    public let maxPages: Int = 3
+    /// 当前实际分页数（便于单测断言）
+    public private(set) var pageCount: Int = 1
+    /// 受 `maxPages` 约束后实际展示的入口总数（便于单测断言）
+    public private(set) var visibleActionCount: Int = 0
 
     public override init(frame: CGRect) {
         super.init(frame: frame)
@@ -83,10 +89,18 @@ public final class ComposerPlusGridView: UIView {
 
     private func rebuildPages() {
         scrollView.subviews.forEach { $0.removeFromSuperview() }
-        let pageSize = columnsPerRow * rowsPerPage
+        // 按 4 × 2 = 8 项/页分页并受 maxPages 上限约束
+        let pagination = EMPanelLayoutCalculator.plusPanelPagination(
+            itemCount: actions.count,
+            columns: columnsPerRow,
+            rows: rowsPerPage,
+            maxPages: maxPages
+        )
+        let pageSize = pagination.itemsPerPage
         let width = max(bounds.width, 320)
         let height = max(scrollView.bounds.height, 160)
-        let pageCount = max(1, (actions.count + pageSize - 1) / pageSize)
+        pageCount = pagination.pageCount
+        visibleActionCount = pagination.visibleItemCount
         pageControl.numberOfPages = pageCount
         pageControl.isHidden = pageCount <= 1
 
@@ -95,7 +109,7 @@ public final class ComposerPlusGridView: UIView {
         let itemWidth = width / CGFloat(columnsPerRow)
         let itemHeight = height / CGFloat(rowsPerPage)
 
-        for (index, action) in actions.enumerated() {
+        for (index, action) in actions.prefix(visibleActionCount).enumerated() {
             let page = index / pageSize
             let indexInPage = index % pageSize
             let row = indexInPage / columnsPerRow
@@ -155,13 +169,305 @@ extension ComposerPlusGridView: UIScrollViewDelegate {
     }
 }
 
+// MARK: - 底部常用表情面板（高度自适应 clamp(200, H*0.36, 300)）
+
+/// 聊天页底部常用表情面板：网格展示常用 Emoji，支持一键插入与删除
+@MainActor
+public final class ComposerEmojiPanelView: UIView {
+    /// 内置常用表情集合
+    public static let defaultEmojis: [String] = [
+        "😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂",
+        "🙂", "😉", "😊", "😇", "🥰", "😍", "🤩", "😘",
+        "😋", "😜", "🤪", "🤨", "🤔", "🤫", "🤗", "🤭",
+        "😏", "😒", "🙄", "😬", "😌", "😔", "😪", "😴",
+        "😷", "🤒", "🥵", "🥶", "😱", "😭", "😡", "🤯",
+        "👍", "👎", "👏", "🙌", "🤝", "🙏", "❤️", "🎉",
+    ]
+
+    private let scrollView = UIScrollView()
+    private let deleteButton = UIButton(type: .system)
+    private var theme: EMKitTheme = .default
+    /// 选中某个表情回调
+    public var onSelectEmoji: ((String) -> Void)?
+    /// 点击退格删除按钮回调
+    public var onTapDelete: (() -> Void)?
+
+    public override init(frame: CGRect) {
+        super.init(frame: frame)
+        accessibilityIdentifier = "emkit_emoji_panel"
+
+        let topBorder = UIView()
+        topBorder.backgroundColor = theme.lineColor
+        topBorder.translatesAutoresizingMaskIntoConstraints = false
+
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+
+        deleteButton.setImage(UIImage(systemName: "delete.left"), for: .normal)
+        deleteButton.tintColor = theme.incomingTextColor
+        deleteButton.backgroundColor = theme.surfaceColor
+        deleteButton.layer.cornerRadius = 10
+        deleteButton.layer.borderWidth = 0.5
+        deleteButton.layer.borderColor = theme.lineColor.cgColor
+        deleteButton.addTarget(self, action: #selector(handleDelete), for: .touchUpInside)
+        deleteButton.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(topBorder)
+        addSubview(scrollView)
+        addSubview(deleteButton)
+
+        NSLayoutConstraint.activate([
+            topBorder.topAnchor.constraint(equalTo: topAnchor),
+            topBorder.leadingAnchor.constraint(equalTo: leadingAnchor),
+            topBorder.trailingAnchor.constraint(equalTo: trailingAnchor),
+            topBorder.heightAnchor.constraint(equalToConstant: 0.5),
+
+            scrollView.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+
+            deleteButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
+            deleteButton.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+            deleteButton.widthAnchor.constraint(equalToConstant: 48),
+            deleteButton.heightAnchor.constraint(equalToConstant: 36),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("不支持 Storyboard 初始化")
+    }
+
+    private var lastWidth: CGFloat = 0
+
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0, abs(bounds.width - lastWidth) > 0.5 else { return }
+        lastWidth = bounds.width
+        rebuildGrid()
+    }
+
+    /// 配置主题配色
+    public func configure(theme: EMKitTheme) {
+        self.theme = theme
+        backgroundColor = theme.backgroundColor
+        deleteButton.tintColor = theme.incomingTextColor
+        deleteButton.backgroundColor = theme.surfaceColor
+        deleteButton.layer.borderColor = theme.lineColor.cgColor
+    }
+
+    private func rebuildGrid() {
+        scrollView.subviews.forEach { $0.removeFromSuperview() }
+        let cols = 8
+        let contentWidth = max(240, scrollView.bounds.width)
+        let cellWidth = contentWidth / CGFloat(cols)
+        let cellHeight: CGFloat = 40
+
+        for (idx, emoji) in Self.defaultEmojis.enumerated() {
+            let row = idx / cols
+            let col = idx % cols
+            let btn = UIButton(type: .system)
+            btn.tag = idx
+            btn.setTitle(emoji, for: .normal)
+            btn.titleLabel?.font = .systemFont(ofSize: 25)
+            btn.frame = CGRect(x: CGFloat(col) * cellWidth, y: CGFloat(row) * cellHeight, width: cellWidth, height: cellHeight)
+            btn.addTarget(self, action: #selector(handleTapEmoji(_:)), for: .touchUpInside)
+            scrollView.addSubview(btn)
+        }
+        let rows = (Self.defaultEmojis.count + cols - 1) / cols
+        scrollView.contentSize = CGSize(width: contentWidth, height: CGFloat(rows) * cellHeight + 44)
+    }
+
+    @objc private func handleTapEmoji(_ sender: UIButton) {
+        guard sender.tag >= 0, sender.tag < Self.defaultEmojis.count else { return }
+        onSelectEmoji?(Self.defaultEmojis[sender.tag])
+    }
+
+    @objc private func handleDelete() {
+        onTapDelete?()
+    }
+}
+
+// MARK: - 按住说话录音中居中浮层 HUD
+
+/// 微信风格按住说话录音浮层（支持实时计时与上滑取消状态切换）
+@MainActor
+final class EMVoiceRecordingHUD: UIView {
+    private let iconView = UIImageView()
+    private let timerLabel = UILabel()
+    private let hintLabel = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = UIColor(red: 22 / 255.0, green: 32 / 255.0, blue: 30 / 255.0, alpha: 0.86)
+        layer.cornerRadius = 16
+        clipsToBounds = true
+        isUserInteractionEnabled = false
+        accessibilityIdentifier = "emkit_voice_recording_hud"
+
+        iconView.image = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 34, weight: .medium))
+        iconView.tintColor = .white
+        iconView.contentMode = .scaleAspectFit
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+
+        timerLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
+        timerLabel.textColor = .white
+        timerLabel.textAlignment = .center
+        timerLabel.text = "0:00"
+        timerLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        hintLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        hintLabel.textColor = UIColor.white.withAlphaComponent(0.88)
+        hintLabel.textAlignment = .center
+        hintLabel.text = "松开发送，上滑取消"
+        hintLabel.layer.cornerRadius = 6
+        hintLabel.clipsToBounds = true
+        hintLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(iconView)
+        addSubview(timerLabel)
+        addSubview(hintLabel)
+
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 154),
+            heightAnchor.constraint(equalToConstant: 154),
+
+            iconView.topAnchor.constraint(equalTo: topAnchor, constant: 24),
+            iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 44),
+            iconView.heightAnchor.constraint(equalToConstant: 44),
+
+            timerLabel.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: 12),
+            timerLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            timerLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+
+            hintLabel.topAnchor.constraint(equalTo: timerLabel.bottomAnchor, constant: 12),
+            hintLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            hintLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            hintLabel.heightAnchor.constraint(equalToConstant: 24),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("不支持 Storyboard 初始化")
+    }
+
+    /// 更新录音秒数与是否处于上滑取消态
+    func update(seconds: Int, isCancelling: Bool, dangerColor: UIColor) {
+        let clamped = max(0, seconds)
+        timerLabel.text = String(format: "%d:%02d", clamped / 60, clamped % 60)
+        if isCancelling {
+            iconView.image = UIImage(systemName: "arrow.uturn.backward.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 34, weight: .medium))
+            iconView.tintColor = dangerColor
+            hintLabel.text = "松开手指，取消发送"
+            hintLabel.backgroundColor = dangerColor.withAlphaComponent(0.9)
+        } else {
+            iconView.image = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 34, weight: .medium))
+            iconView.tintColor = .white
+            hintLabel.text = "松开发送，上滑取消"
+            hintLabel.backgroundColor = .clear
+        }
+    }
+}
+
+// MARK: - 固定尺寸位置卡片气泡（232 × 68pt，单行尾部省略）
+
+/// 默认位置消息气泡视图：固定宽度 232pt、固定高度 68pt，标题与地址均单行尾部省略
+@MainActor
+final class EMLocationBubbleView: UIView {
+    /// 固定宽度常量
+    static let fixedWidth: CGFloat = 232
+    /// 固定高度常量
+    static let fixedHeight: CGFloat = 68
+
+    let titleLabel = UILabel()
+    let addressLabel = UILabel()
+    private let pinBox = UIView()
+    private let pinIcon = UIImageView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        layer.cornerRadius = 12
+        clipsToBounds = true
+        accessibilityIdentifier = "emkit_location_bubble"
+
+        titleLabel.font = .systemFont(ofSize: 14.5, weight: .semibold)
+        titleLabel.numberOfLines = 1
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        addressLabel.font = .systemFont(ofSize: 11.5)
+        addressLabel.numberOfLines = 1
+        addressLabel.lineBreakMode = .byTruncatingTail
+        addressLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        pinBox.layer.cornerRadius = 8
+        pinBox.translatesAutoresizingMaskIntoConstraints = false
+
+        pinIcon.image = UIImage(systemName: "mappin.and.ellipse")
+        pinIcon.tintColor = .white
+        pinIcon.contentMode = .scaleAspectFit
+        pinIcon.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(titleLabel)
+        addSubview(addressLabel)
+        addSubview(pinBox)
+        pinBox.addSubview(pinIcon)
+
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: Self.fixedWidth),
+            heightAnchor.constraint(equalToConstant: Self.fixedHeight),
+
+            pinBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            pinBox.centerYAnchor.constraint(equalTo: centerYAnchor),
+            pinBox.widthAnchor.constraint(equalToConstant: 40),
+            pinBox.heightAnchor.constraint(equalToConstant: 40),
+
+            pinIcon.centerXAnchor.constraint(equalTo: pinBox.centerXAnchor),
+            pinIcon.centerYAnchor.constraint(equalTo: pinBox.centerYAnchor),
+            pinIcon.widthAnchor.constraint(equalToConstant: 20),
+            pinIcon.heightAnchor.constraint(equalToConstant: 20),
+
+            titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 14),
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            titleLabel.trailingAnchor.constraint(equalTo: pinBox.leadingAnchor, constant: -10),
+
+            addressLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 5),
+            addressLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            addressLabel.trailingAnchor.constraint(equalTo: titleLabel.trailingAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("不支持 Storyboard 初始化")
+    }
+
+    /// 配置位置卡片显示
+    func configure(location: Location, isOutgoing: Bool, theme: EMKitTheme) {
+        backgroundColor = isOutgoing ? theme.outgoingBubbleColor : theme.incomingBubbleColor
+        layer.borderWidth = isOutgoing ? 0 : 0.8
+        layer.borderColor = theme.lineColor.cgColor
+        titleLabel.text = (location.name?.isEmpty == false) ? location.name : "位置"
+        titleLabel.textColor = isOutgoing ? theme.outgoingTextColor : theme.incomingTextColor
+        let fallbackCoord = String(format: "%.4f, %.4f", location.latitude, location.longitude)
+        addressLabel.text = (location.address?.isEmpty == false) ? location.address : fallbackCoord
+        addressLabel.textColor = isOutgoing ? theme.outgoingTextColor.withAlphaComponent(0.78) : theme.mutedColor
+        pinBox.backgroundColor = isOutgoing ? theme.outgoingTextColor.withAlphaComponent(0.22) : theme.primaryColor
+    }
+}
+
 // MARK: - 微信风格文件附件卡片（文件名 + 大小 + 折角图标 + 下载进度）
 
-/// 微信风格文件气泡视图：纯白卡片，左侧文件名/大小/下载进度，右侧按扩展名着色的文档图标
+/// 微信风格文件气泡视图：强制固定高度 64pt、最大宽度 236pt，文件名单行中间省略（保留扩展名），副标题单行尾部省略
 @MainActor
 final class EMFileBubbleView: UIView {
-    private let nameLabel = UILabel()
-    private let metaLabel = UILabel()
+    /// 文件气泡强制固定高度（64pt）
+    static let fixedHeight: CGFloat = 64
+    /// 文件气泡强制最大/固定宽度（236pt）
+    static let fixedWidth: CGFloat = 236
+
+    let nameLabel = UILabel()
+    let metaLabel = UILabel()
     private let progressBar = UIProgressView(progressViewStyle: .default)
     private let iconBox = UIView()
     private let iconImage = UIImageView()
@@ -173,15 +479,20 @@ final class EMFileBubbleView: UIView {
         layer.borderWidth = 0.8
         layer.borderColor = UIColor(red: 228 / 255.0, green: 233 / 255.0, blue: 231 / 255.0, alpha: 1).cgColor
         clipsToBounds = true
+        accessibilityIdentifier = "emkit_file_bubble"
 
+        // 文件名强制单行 + 中间省略
         nameLabel.font = .systemFont(ofSize: 14.5, weight: .medium)
         nameLabel.textColor = UIColor(red: 22 / 255.0, green: 32 / 255.0, blue: 30 / 255.0, alpha: 1)
-        nameLabel.numberOfLines = 2
+        nameLabel.numberOfLines = 1
         nameLabel.lineBreakMode = .byTruncatingMiddle
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        // 副标题强制单行 + 尾部省略
         metaLabel.font = .systemFont(ofSize: 11.5)
         metaLabel.textColor = UIColor(red: 126 / 255.0, green: 140 / 255.0, blue: 136 / 255.0, alpha: 1)
+        metaLabel.numberOfLines = 1
+        metaLabel.lineBreakMode = .byTruncatingTail
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
 
         progressBar.trackTintColor = UIColor(red: 228 / 255.0, green: 233 / 255.0, blue: 231 / 255.0, alpha: 1)
@@ -203,19 +514,20 @@ final class EMFileBubbleView: UIView {
         iconBox.addSubview(iconImage)
 
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 236),
+            widthAnchor.constraint(equalToConstant: Self.fixedWidth),
+            heightAnchor.constraint(equalToConstant: Self.fixedHeight),
 
             iconBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             iconBox.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iconBox.widthAnchor.constraint(equalToConstant: 42),
-            iconBox.heightAnchor.constraint(equalToConstant: 48),
+            iconBox.widthAnchor.constraint(equalToConstant: 40),
+            iconBox.heightAnchor.constraint(equalToConstant: 44),
 
             iconImage.centerXAnchor.constraint(equalTo: iconBox.centerXAnchor),
             iconImage.centerYAnchor.constraint(equalTo: iconBox.centerYAnchor),
-            iconImage.widthAnchor.constraint(equalToConstant: 22),
-            iconImage.heightAnchor.constraint(equalToConstant: 22),
+            iconImage.widthAnchor.constraint(equalToConstant: 20),
+            iconImage.heightAnchor.constraint(equalToConstant: 20),
 
-            nameLabel.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            nameLabel.topAnchor.constraint(equalTo: topAnchor, constant: 13),
             nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             nameLabel.trailingAnchor.constraint(equalTo: iconBox.leadingAnchor, constant: -10),
 
@@ -223,10 +535,10 @@ final class EMFileBubbleView: UIView {
             metaLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
             metaLabel.trailingAnchor.constraint(equalTo: nameLabel.trailingAnchor),
 
-            progressBar.topAnchor.constraint(equalTo: metaLabel.bottomAnchor, constant: 6),
-            progressBar.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
-            progressBar.trailingAnchor.constraint(equalTo: nameLabel.trailingAnchor),
-            progressBar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            progressBar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            progressBar.trailingAnchor.constraint(equalTo: trailingAnchor),
+            progressBar.bottomAnchor.constraint(equalTo: bottomAnchor),
+            progressBar.heightAnchor.constraint(equalToConstant: 2.5),
         ])
     }
 
@@ -254,7 +566,8 @@ final class EMFileBubbleView: UIView {
         progressBar.progressTintColor = isOutgoing ? theme.outgoingTextColor : theme.primaryColor
 
         let fileName = attachment.fileName ?? "未知文件"
-        nameLabel.text = fileName
+        // 超长文件名先经过保留扩展名的中间省略工具处理，配合 UILabel .byTruncatingMiddle 双重兜底
+        nameLabel.text = EMTextTruncator.middleTruncateFileName(fileName, maxLength: 26)
         let sizeText = Self.formatSize(attachment.sizeBytes ?? 0)
         let hasLocal = MessageCollectionViewCell.hasValidLocalFile(attachment.localPath)
 
@@ -403,13 +716,25 @@ final class EMVoiceWaveView: UIView {
     }
 }
 
-/// 微信风格语音条：宽度随秒数弹性伸展，播放时展示声波动画
+/// 微信风格语音条：宽度随 `1" ~ 60"` 线性钳制，播放时展示声波动画
 @MainActor
 final class EMVoiceBubbleView: UIView {
+    /// 语音气泡最小宽度（对应 1 秒）
+    static let minWidth: CGFloat = 86
+    /// 语音气泡最大宽度（对应 60 秒）
+    static let maxWidth: CGFloat = 206
+
     private let durationLabel = UILabel()
     private let waveView = EMVoiceWaveView()
     private let stack = UIStackView()
     private var widthConstraint: NSLayoutConstraint!
+
+    /// 根据语音时长（秒）按 `1" ~ 60"` 线性钳制计算气泡宽度
+    static func bubbleWidth(forDurationSec sec: Int) -> CGFloat {
+        let clamped = min(60, max(1, sec))
+        let ratio = CGFloat(clamped - 1) / 59.0
+        return round(minWidth + ratio * (maxWidth - minWidth))
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -454,9 +779,9 @@ final class EMVoiceBubbleView: UIView {
         durationLabel.textColor = textColor
         waveView.configure(isOutgoing: isOutgoing, color: textColor, playing: isPlaying)
 
-        // 微信弹性宽度：基础 86pt，每秒增加 4.5pt，上限 206pt
+        // 语音气泡宽度随 1"~60" 线性钳制映射到 [86pt, 206pt]
         let isBusy = uploadProgress != nil || downloadProgress != nil
-        let targetWidth = min(206, max(86, 82 + CGFloat(sec) * 4.5))
+        let targetWidth = Self.bubbleWidth(forDurationSec: sec)
         widthConstraint.constant = isBusy ? 124 : targetWidth
 
         stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
@@ -696,6 +1021,13 @@ final class MessageCollectionViewCell: UICollectionViewCell {
     private let videoBubbleView = EMVideoBubbleView()
     private let fileBubbleView = EMFileBubbleView()
     private let voiceBubbleView = EMVoiceBubbleView()
+    private let locationBubbleView = EMLocationBubbleView()
+    /// 对方语音消息未听小红点（位于气泡右侧外沿，点击播放后立即消失）
+    let voiceUnreadDotView = UIView()
+    /// 居中无头像系统灰条视图（`MessageType.notice` 专用）
+    let noticeMessageView = EMNoticeMessageView()
+    /// `SlotIds.messageItem` 整行插槽容器（宿主注册后完全接管整行渲染，无头像与气泡壳）
+    let fullRowSlotContainer = UIView()
     private let bubbleBottomStack = UIStackView()
     private let statusStack = UIStackView()
     private let statusLabel = UILabel()
@@ -707,6 +1039,13 @@ final class MessageCollectionViewCell: UICollectionViewCell {
     private var videoConstraints: [NSLayoutConstraint] = []
     private var fileConstraints: [NSLayoutConstraint] = []
     private var voiceConstraints: [NSLayoutConstraint] = []
+    private var locationConstraints: [NSLayoutConstraint] = []
+    /// 标准气泡行底部与关键垂直约束（在整行插槽或灰条模式下停用，避免 AutoLayout 冲突）
+    private var standardModeConstraints: [NSLayoutConstraint] = []
+    /// 居中系统灰条模式约束
+    private var noticeModeConstraints: [NSLayoutConstraint] = []
+    /// `SlotIds.messageItem` 整行插槽模式约束
+    private var fullRowSlotModeConstraints: [NSLayoutConstraint] = []
     /// 空插槽高度归零约束：避免无子视图的 UIStackView 被 AutoLayout 拉伸导致气泡错位
     private var bubbleTopZeroHeightConstraint: NSLayoutConstraint!
     private var bubbleBottomZeroHeightConstraint: NSLayoutConstraint!
@@ -718,6 +1057,8 @@ final class MessageCollectionViewCell: UICollectionViewCell {
     var onTapBubble: (() -> Void)?
     /// 长按发送者头像回调（用于发出 `Intents.messageAvatarLongPress` 意图）
     var onLongPressAvatar: (() -> Void)?
+    /// 点击系统灰条内高亮实体回调（用于发出 `Intents.messageNoticeEntityTap` 意图）
+    var onTapNoticeSegment: ((NoticeSegment) -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -803,6 +1144,27 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         voiceBubbleView.isHidden = true
         voiceBubbleView.translatesAutoresizingMaskIntoConstraints = false
 
+        locationBubbleView.isHidden = true
+        locationBubbleView.translatesAutoresizingMaskIntoConstraints = false
+
+        // 对方语音未听小红点（8 × 8pt 圆形红点）
+        voiceUnreadDotView.layer.cornerRadius = 4
+        voiceUnreadDotView.clipsToBounds = true
+        voiceUnreadDotView.isHidden = true
+        voiceUnreadDotView.accessibilityIdentifier = "emkit_voice_unread_dot"
+        voiceUnreadDotView.translatesAutoresizingMaskIntoConstraints = false
+
+        // 居中系统灰条视图
+        noticeMessageView.isHidden = true
+        noticeMessageView.translatesAutoresizingMaskIntoConstraints = false
+        noticeMessageView.onTapSegment = { [weak self] seg in
+            self?.onTapNoticeSegment?(seg)
+        }
+
+        // `SlotIds.messageItem` 整行插槽容器
+        fullRowSlotContainer.isHidden = true
+        fullRowSlotContainer.translatesAutoresizingMaskIntoConstraints = false
+
         bubbleBottomStack.axis = .vertical
         bubbleBottomStack.spacing = 4
         bubbleBottomStack.translatesAutoresizingMaskIntoConstraints = false
@@ -822,13 +1184,17 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         contentView.addSubview(bubbleTopStack)
         contentView.addSubview(leadingStatusStack)
         contentView.addSubview(bubbleContainer)
+        contentView.addSubview(voiceUnreadDotView)
         contentView.addSubview(bubbleBottomStack)
         contentView.addSubview(statusStack)
+        contentView.addSubview(noticeMessageView)
+        contentView.addSubview(fullRowSlotContainer)
         bubbleContainer.addSubview(contentLabel)
         bubbleContainer.addSubview(thumbImageView)
         bubbleContainer.addSubview(videoBubbleView)
         bubbleContainer.addSubview(fileBubbleView)
         bubbleContainer.addSubview(voiceBubbleView)
+        bubbleContainer.addSubview(locationBubbleView)
 
         timeHeaderHeightConstraint = timeHeaderLabel.heightAnchor.constraint(equalToConstant: 0)
         selectCheckWidthConstraint = selectCheckView.widthAnchor.constraint(equalToConstant: 0)
@@ -855,8 +1221,14 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             voiceBubbleView.leadingAnchor.constraint(equalTo: bubbleContainer.leadingAnchor),
             voiceBubbleView.trailingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor),
         ]
+        locationConstraints = [
+            locationBubbleView.topAnchor.constraint(equalTo: bubbleContainer.topAnchor),
+            locationBubbleView.bottomAnchor.constraint(equalTo: bubbleContainer.bottomAnchor),
+            locationBubbleView.leadingAnchor.constraint(equalTo: bubbleContainer.leadingAnchor),
+            locationBubbleView.trailingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor),
+        ]
 
-        // 通用约束
+        // 通用约束（所有模式共享时间头与单元格宽度）
         NSLayoutConstraint.activate([
             contentView.widthAnchor.constraint(equalToConstant: UIScreen.main.bounds.width),
 
@@ -882,6 +1254,11 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             bubbleContainer.topAnchor.constraint(equalTo: bubbleTopStack.bottomAnchor, constant: 2),
             bubbleContainer.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: 0.68),
 
+            voiceUnreadDotView.leadingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor, constant: 8),
+            voiceUnreadDotView.centerYAnchor.constraint(equalTo: bubbleContainer.centerYAnchor),
+            voiceUnreadDotView.widthAnchor.constraint(equalToConstant: 8),
+            voiceUnreadDotView.heightAnchor.constraint(equalToConstant: 8),
+
             contentLabel.topAnchor.constraint(equalTo: bubbleContainer.topAnchor, constant: 9),
             contentLabel.bottomAnchor.constraint(equalTo: bubbleContainer.bottomAnchor, constant: -9),
             contentLabel.leadingAnchor.constraint(equalTo: bubbleContainer.leadingAnchor, constant: 12),
@@ -896,8 +1273,31 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             bubbleBottomStack.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: 0.68),
 
             statusStack.topAnchor.constraint(equalTo: bubbleBottomStack.bottomAnchor, constant: 2),
-            statusStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
         ])
+
+        // 标准气泡行底部闭合约束
+        standardModeConstraints = [
+            statusStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
+        ]
+
+        // 居中无头像灰条模式约束
+        noticeModeConstraints = [
+            noticeMessageView.topAnchor.constraint(equalTo: timeHeaderLabel.bottomAnchor, constant: 6),
+            noticeMessageView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
+            noticeMessageView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            noticeMessageView.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor, constant: 24),
+            noticeMessageView.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -24),
+        ]
+
+        // `SlotIds.messageItem` 整行插槽模式约束
+        fullRowSlotModeConstraints = [
+            fullRowSlotContainer.topAnchor.constraint(equalTo: timeHeaderLabel.bottomAnchor, constant: 4),
+            fullRowSlotContainer.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4),
+            fullRowSlotContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            fullRowSlotContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+        ]
+
+        NSLayoutConstraint.activate(standardModeConstraints)
 
         // 己方消息约束（右对齐，leadingStatusStack 位于气泡外侧即左侧）
         outgoingConstraints = [
@@ -985,11 +1385,7 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             timeHeaderHeightConstraint.constant = 0
         }
 
-        NSLayoutConstraint.deactivate(outgoingConstraints)
-        NSLayoutConstraint.deactivate(incomingConstraints)
-        NSLayoutConstraint.activate(isOutgoing ? outgoingConstraints : incomingConstraints)
-
-        // 渲染气泡上方插槽（SlotIds.messageBubbleTop，如引用块，多渲染器有序叠加）
+        // 渲染上下文（供整行插槽与气泡插槽复用）
         let slotCtx = SlotRenderContext(
             conversationId: message.conversationId,
             conversationType: message.conversationType,
@@ -997,6 +1393,55 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             viewController: hostViewController,
             kit: kit
         )
+
+        // 先停用三套模式约束，随后按当前渲染模式互斥启用
+        NSLayoutConstraint.deactivate(standardModeConstraints)
+        NSLayoutConstraint.deactivate(noticeModeConstraints)
+        NSLayoutConstraint.deactivate(fullRowSlotModeConstraints)
+        fullRowSlotContainer.subviews.forEach { $0.removeFromSuperview() }
+        fullRowSlotContainer.isHidden = true
+        noticeMessageView.isHidden = true
+        voiceUnreadDotView.isHidden = true
+
+        // 1) 优先检查 `SlotIds.messageItem` 整行插槽：若命中则完全接管整行（无头像与气泡壳）
+        let fullRowViews = kit.renderSlotViews(for: SlotIds.messageItem, context: slotCtx)
+        if let firstRowView = fullRowViews.first {
+            setStandardBubbleElementsHidden(true)
+            fullRowSlotContainer.isHidden = false
+            firstRowView.translatesAutoresizingMaskIntoConstraints = false
+            fullRowSlotContainer.addSubview(firstRowView)
+            NSLayoutConstraint.activate([
+                firstRowView.topAnchor.constraint(equalTo: fullRowSlotContainer.topAnchor),
+                firstRowView.bottomAnchor.constraint(equalTo: fullRowSlotContainer.bottomAnchor),
+                firstRowView.leadingAnchor.constraint(equalTo: fullRowSlotContainer.leadingAnchor),
+                firstRowView.trailingAnchor.constraint(equalTo: fullRowSlotContainer.trailingAnchor),
+            ])
+            NSLayoutConstraint.activate(fullRowSlotModeConstraints)
+            return
+        }
+
+        // 2) 若为系统灰条消息（MessageType.notice）：渲染居中无头像灰底圆角胶囊
+        if message.type == .notice {
+            setStandardBubbleElementsHidden(true)
+            noticeMessageView.isHidden = false
+            let body = message.notice ?? NoticeBody(
+                segments: [NoticeSegment(kind: .text, text: message.text ?? "")],
+                fallbackText: message.text
+            )
+            noticeMessageView.configure(notice: body, theme: theme)
+            NSLayoutConstraint.activate(noticeModeConstraints)
+            return
+        }
+
+        // 3) 标准消息气泡行模式
+        setStandardBubbleElementsHidden(false)
+        NSLayoutConstraint.activate(standardModeConstraints)
+
+        NSLayoutConstraint.deactivate(outgoingConstraints)
+        NSLayoutConstraint.deactivate(incomingConstraints)
+        NSLayoutConstraint.activate(isOutgoing ? outgoingConstraints : incomingConstraints)
+
+        // 渲染气泡上方插槽（SlotIds.messageBubbleTop，如引用块，多渲染器有序叠加）
         bubbleTopStack.arrangedSubviews.forEach { bubbleTopStack.removeArrangedSubview($0); $0.removeFromSuperview() }
         let topSlotViews = kit.renderSlotViews(for: SlotIds.messageBubbleTop, context: slotCtx)
         bubbleTopStack.alignment = isOutgoing ? .trailing : .leading
@@ -1079,6 +1524,8 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         NSLayoutConstraint.deactivate(fileConstraints)
         voiceBubbleView.isHidden = true
         NSLayoutConstraint.deactivate(voiceConstraints)
+        locationBubbleView.isHidden = true
+        NSLayoutConstraint.deactivate(locationConstraints)
 
         // 构造上下文感知消息渲染上下文（若已注册上下文渲染器，提供默认文本视图供二次包装）
         var defaultContentView: UIView?
@@ -1147,7 +1594,7 @@ final class MessageCollectionViewCell: UICollectionViewCell {
                 downloadProgress: downloadProgress
             )
         } else if message.type == .voice, let att = message.attachment {
-            // 微信风格语音条：弹性宽度 + 播放时三道声波逐级律动动画 + 上传/下载进度
+            // 微信风格语音条：宽度随 1"~60" 线性钳制 + 播放时三道声波逐级律动动画 + 对方未听小红点
             contentLabel.isHidden = true
             voiceBubbleView.isHidden = false
             NSLayoutConstraint.activate(voiceConstraints)
@@ -1161,6 +1608,18 @@ final class MessageCollectionViewCell: UICollectionViewCell {
                 uploadProgress: uploadProgress,
                 downloadProgress: downloadProgress
             )
+            // 对方语音消息未听时显示红点，播放后置 isListened = true 立即隐藏
+            let showUnreadDot = (!isOutgoing) && (message.isListened != true)
+            voiceUnreadDotView.backgroundColor = theme.badgeColor
+            voiceUnreadDotView.isHidden = !showUnreadDot
+        } else if message.type == .location, let loc = message.location {
+            // 默认位置卡片：强制固定 232 × 68pt，单行尾部省略
+            bubbleContainer.backgroundColor = .clear
+            bubbleContainer.layer.borderWidth = 0
+            contentLabel.isHidden = true
+            locationBubbleView.isHidden = false
+            NSLayoutConstraint.activate(locationConstraints)
+            locationBubbleView.configure(location: loc, isOutgoing: isOutgoing, theme: theme)
         } else if message.type == .image, let att = message.attachment {
             // 微信风格纯净圆角图片气泡（无外层绿框/白框，带上传/下载进度蒙层）
             bubbleContainer.backgroundColor = .clear
@@ -1268,6 +1727,23 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             let title = message.combine?.title ?? "聊天记录"
             let summary = message.combine?.summary ?? ""
             return "📋 \(title)\(summary.isEmpty ? "" : "\n\(summary)")"
+        case .notice:
+            return message.notice?.plainText ?? message.text ?? ""
+        }
+    }
+
+    /// 统一切换标准消息气泡行元素的显隐（用于整行插槽与居中系统灰条模式）
+    private func setStandardBubbleElementsHidden(_ hidden: Bool) {
+        avatarView.isHidden = hidden
+        senderLabel.isHidden = hidden
+        bubbleTopStack.isHidden = hidden
+        leadingStatusStack.isHidden = hidden
+        bubbleContainer.isHidden = hidden
+        bubbleBottomStack.isHidden = hidden
+        statusStack.isHidden = hidden
+        if hidden {
+            selectCheckView.isHidden = true
+            voiceUnreadDotView.isHidden = true
         }
     }
 
@@ -1357,16 +1833,24 @@ public final class ChatViewController: UIViewController {
     private let plusButton = UIButton(type: .system)
     private let sendButton = UIButton(type: .system)
     private let plusGridView = ComposerPlusGridView()
+    private let emojiPanelView = ComposerEmojiPanelView()
+    private let voiceRecordingHUD = EMVoiceRecordingHUD()
 
     private var plusGridHeightConstraint: NSLayoutConstraint!
     private var bottomAnchorConstraint: NSLayoutConstraint!
     private var isPlusPanelVisible = false
+    private var isEmojiPanelVisible = false
     private var isVoiceMode = false
+    private var currentKeyboardHeight: CGFloat = 0
+    /// 当前已弹出的 Popover 浮层菜单弱引用（用于在列表滚动时立即平滑关闭）
+    weak var activePopoverMenu: EMMessagePopoverMenuView?
 
     private var audioRecorder: AVAudioRecorder?
     private var audioPlayer: AVAudioPlayer?
     private var recordingStartTime: Date?
     private var recordingURL: URL?
+    private var recordingTimer: Timer?
+    private var isCancellingRecording = false
 
     public init(
         conversationId: String,
@@ -1578,7 +2062,10 @@ public final class ChatViewController: UIViewController {
         holdToTalkBtn.layer.borderColor = theme.lineColor.cgColor
         holdToTalkBtn.isHidden = true
         holdToTalkBtn.addTarget(self, action: #selector(startRecording), for: .touchDown)
-        holdToTalkBtn.addTarget(self, action: #selector(finishRecording), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        holdToTalkBtn.addTarget(self, action: #selector(handleRecordingDragExit), for: .touchDragExit)
+        holdToTalkBtn.addTarget(self, action: #selector(handleRecordingDragEnter), for: .touchDragEnter)
+        holdToTalkBtn.addTarget(self, action: #selector(finishRecording), for: .touchUpInside)
+        holdToTalkBtn.addTarget(self, action: #selector(cancelRecording), for: [.touchUpOutside, .touchCancel])
         holdToTalkBtn.translatesAutoresizingMaskIntoConstraints = false
 
         emojiBtn.setImage(UIImage(systemName: "face.smiling", withConfiguration: barIconConfig), for: .normal)
@@ -1604,6 +2091,23 @@ public final class ChatViewController: UIViewController {
 
         plusGridView.translatesAutoresizingMaskIntoConstraints = false
         plusGridView.isHidden = true
+
+        emojiPanelView.configure(theme: theme)
+        emojiPanelView.translatesAutoresizingMaskIntoConstraints = false
+        emojiPanelView.isHidden = true
+        emojiPanelView.onSelectEmoji = { [weak self] emoji in
+            guard let self else { return }
+            self.inputTextView.text = (self.inputTextView.text ?? "") + emoji
+            self.updateInputAppearance()
+        }
+        emojiPanelView.onTapDelete = { [weak self] in
+            guard let self, let current = self.inputTextView.text, !current.isEmpty else { return }
+            self.inputTextView.text = String(current.dropLast())
+            self.updateInputAppearance()
+        }
+
+        voiceRecordingHUD.isHidden = true
+        voiceRecordingHUD.translatesAutoresizingMaskIntoConstraints = false
 
         chatBannerStack.axis = .vertical
         chatBannerStack.spacing = 0
@@ -1665,6 +2169,8 @@ public final class ChatViewController: UIViewController {
         view.addSubview(inputBar)
         view.addSubview(multiSelectBar)
         view.addSubview(plusGridView)
+        view.addSubview(emojiPanelView)
+        view.addSubview(voiceRecordingHUD)
         inputBar.addSubview(voiceToggleBtn)
         inputBar.addSubview(inputTextView)
         inputBar.addSubview(holdToTalkBtn)
@@ -1752,6 +2258,14 @@ public final class ChatViewController: UIViewController {
             plusGridView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             bottomAnchorConstraint,
             plusGridHeightConstraint,
+
+            emojiPanelView.topAnchor.constraint(equalTo: plusGridView.topAnchor),
+            emojiPanelView.bottomAnchor.constraint(equalTo: plusGridView.bottomAnchor),
+            emojiPanelView.leadingAnchor.constraint(equalTo: plusGridView.leadingAnchor),
+            emojiPanelView.trailingAnchor.constraint(equalTo: plusGridView.trailingAnchor),
+
+            voiceRecordingHUD.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            voiceRecordingHUD.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -30),
         ])
     }
 
@@ -2005,10 +2519,13 @@ public final class ChatViewController: UIViewController {
         guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
         let keyboardHeight = max(0, frame.height - view.safeAreaInsets.bottom)
+        currentKeyboardHeight = frame.height
 
-        if isPlusPanelVisible {
+        if isPlusPanelVisible || isEmojiPanelVisible {
             isPlusPanelVisible = false
+            isEmojiPanelVisible = false
             plusGridView.isHidden = true
+            emojiPanelView.isHidden = true
             plusGridHeightConstraint.constant = 0
             updatePlusButtonIcon()
         }
@@ -2022,6 +2539,7 @@ public final class ChatViewController: UIViewController {
 
     @objc private func handleKeyboardWillHide(_ note: Notification) {
         let duration = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0.25
+        currentKeyboardHeight = 0
         bottomAnchorConstraint.constant = 0
         UIView.animate(withDuration: duration) {
             self.view.layoutIfNeeded()
@@ -2030,9 +2548,11 @@ public final class ChatViewController: UIViewController {
 
     @objc private func dismissInput() {
         view.endEditing(true)
-        if isPlusPanelVisible {
+        if isPlusPanelVisible || isEmojiPanelVisible {
             isPlusPanelVisible = false
+            isEmojiPanelVisible = false
             plusGridView.isHidden = true
+            emojiPanelView.isHidden = true
             plusGridHeightConstraint.constant = 0
             updatePlusButtonIcon()
             UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() }
@@ -2092,22 +2612,41 @@ public final class ChatViewController: UIViewController {
     }
 
     @objc private func didTapEmoji() {
-        let sheet = UIAlertController(title: "常用表情", message: nil, preferredStyle: .actionSheet)
-        let emojis = ["😀 开心", "👍 赞", "🎉 庆祝", "❤️ 感谢", "🤝 合作愉快"]
-        for item in emojis {
-            sheet.addAction(UIAlertAction(title: item, style: .default) { [weak self] _ in
-                guard let self, let first = item.split(separator: " ").first else { return }
-                self.inputTextView.text = (self.inputTextView.text ?? "") + String(first)
-                self.updateInputAppearance()
-            })
+        if isVoiceMode {
+            toggleVoiceMode()
         }
-        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
-        present(sheet, animated: true)
+        isEmojiPanelVisible.toggle()
+        if isEmojiPanelVisible {
+            isPlusPanelVisible = false
+            updatePlusButtonIcon()
+            inputTextView.resignFirstResponder()
+            plusGridView.isHidden = true
+            emojiPanelView.isHidden = false
+            // 表情面板高度按屏幕高度自适应：clamp(200, H * 0.36, 300)
+            let screenH = view.bounds.height > 0 ? view.bounds.height : UIScreen.main.bounds.height
+            plusGridHeightConstraint.constant = EMPanelLayoutCalculator.adaptivePanelHeight(forScreenHeight: screenH)
+        } else {
+            emojiPanelView.isHidden = true
+            plusGridHeightConstraint.constant = 0
+        }
+        UIView.animate(withDuration: 0.2) {
+            self.view.layoutIfNeeded()
+        } completion: { _ in
+            if self.isEmojiPanelVisible {
+                self.scrollToBottom(animated: true)
+            }
+        }
     }
 
     @objc private func startRecording() {
+        isCancellingRecording = false
         holdToTalkBtn.backgroundColor = kit.theme.softColor
-        holdToTalkBtn.setTitle("松开 发送语音", for: .normal)
+        holdToTalkBtn.setTitle("松开 结束", for: .normal)
+
+        // 显示居中录音中浮层 HUD 并启动实时秒数计时
+        voiceRecordingHUD.update(seconds: 0, isCancelling: false, dangerColor: kit.theme.badgeColor)
+        voiceRecordingHUD.isHidden = false
+        view.bringSubviewToFront(voiceRecordingHUD)
 
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
@@ -2124,9 +2663,60 @@ public final class ChatViewController: UIViewController {
         audioRecorder?.record()
         recordingURL = url
         recordingStartTime = Date()
+
+        recordingTimer?.invalidate()
+        recordingTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, let start = self.recordingStartTime else { return }
+                let sec = Int(Date().timeIntervalSince(start))
+                self.voiceRecordingHUD.update(
+                    seconds: sec,
+                    isCancelling: self.isCancellingRecording,
+                    dangerColor: self.kit.theme.badgeColor
+                )
+            }
+        }
+    }
+
+    @objc private func handleRecordingDragExit() {
+        isCancellingRecording = true
+        holdToTalkBtn.setTitle("松开手指，取消发送", for: .normal)
+        let sec = recordingStartTime.map { Int(Date().timeIntervalSince($0)) } ?? 0
+        voiceRecordingHUD.update(seconds: sec, isCancelling: true, dangerColor: kit.theme.badgeColor)
+    }
+
+    @objc private func handleRecordingDragEnter() {
+        isCancellingRecording = false
+        holdToTalkBtn.setTitle("松开 结束", for: .normal)
+        let sec = recordingStartTime.map { Int(Date().timeIntervalSince($0)) } ?? 0
+        voiceRecordingHUD.update(seconds: sec, isCancelling: false, dangerColor: kit.theme.badgeColor)
+    }
+
+    @objc private func cancelRecording() {
+        recordingTimer?.invalidate()
+        recordingTimer = nil
+        voiceRecordingHUD.isHidden = true
+        holdToTalkBtn.backgroundColor = kit.theme.backgroundColor
+        holdToTalkBtn.setTitle("按住 说话", for: .normal)
+
+        audioRecorder?.stop()
+        audioRecorder = nil
+        if let url = recordingURL {
+            try? FileManager.default.removeItem(at: url)
+        }
+        recordingURL = nil
+        recordingStartTime = nil
+        isCancellingRecording = false
     }
 
     @objc private func finishRecording() {
+        if isCancellingRecording {
+            cancelRecording()
+            return
+        }
+        recordingTimer?.invalidate()
+        recordingTimer = nil
+        voiceRecordingHUD.isHidden = true
         holdToTalkBtn.backgroundColor = kit.theme.backgroundColor
         holdToTalkBtn.setTitle("按住 说话", for: .normal)
 
@@ -2274,9 +2864,13 @@ public final class ChatViewController: UIViewController {
         isPlusPanelVisible.toggle()
         updatePlusButtonIcon()
         if isPlusPanelVisible {
+            isEmojiPanelVisible = false
+            emojiPanelView.isHidden = true
             inputTextView.resignFirstResponder()
             plusGridView.isHidden = false
-            plusGridHeightConstraint.constant = 216
+            // 加号面板高度按屏幕高度自适应：clamp(200, H * 0.36, 300)
+            let screenH = view.bounds.height > 0 ? view.bounds.height : UIScreen.main.bounds.height
+            plusGridHeightConstraint.constant = EMPanelLayoutCalculator.adaptivePanelHeight(forScreenHeight: screenH)
         } else {
             plusGridView.isHidden = true
             plusGridHeightConstraint.constant = 0
@@ -2383,13 +2977,20 @@ public final class ChatViewController: UIViewController {
                     self.navigationController?.pushViewController(detailVC, animated: true)
                 }
             }
-        case .text:
+        case .text, .notice:
             break
         }
     }
 
-    /// 处理点击语音气泡：再次点击停止；未下载则自动下载；播放期间触发声波动画并在播完后自动停止
-    private func handleTapVoiceMessage(_ msg: Message) {
+    /// 处理点击语音气泡：立即消除对方语音未听小红点（置 `isListened = true`）；再次点击停止；未下载则自动下载；播放期间触发声波动画
+    func handleTapVoiceMessage(_ msg: Message) {
+        // 若为接收方未听语音，点击即立即标记已听以消除小红点
+        if msg.direction == .receive && msg.isListened != true {
+            SdkBridge.shared.markVoiceMessageListened(
+                conversationId: conversationId,
+                messageId: msg.messageId
+            )
+        }
         if playingVoiceMessageId == msg.messageId {
             audioPlayer?.stop()
             audioPlayer = nil
@@ -2581,15 +3182,17 @@ public final class ChatViewController: UIViewController {
             return
         }
 
-        // 内置 Popover 5 列网格气泡浮层风格
+        // 内置 Popover 5 列分页网格气泡浮层风格（弹出时默认收起键盘，并记录弱引用以支持滚动平滑关闭）
         if kit.messageMenuStyle == .popover {
             let hostContainer = view.window ?? view!
-            EMMessagePopoverMenuView.present(
+            activePopoverMenu = EMMessagePopoverMenuView.present(
                 in: hostContainer,
                 anchorView: anchorView,
                 context: actionCtx,
                 actions: resolved,
-                theme: kit.theme
+                theme: kit.theme,
+                keyboardHeight: currentKeyboardHeight,
+                dismissKeyboardOnPresent: true
             )
             return
         }
@@ -2636,6 +3239,14 @@ extension ChatViewController: UITextViewDelegate, AVAudioPlayerDelegate, UIDocum
 // MARK: - UICollectionViewDataSource & UICollectionViewDelegate
 
 extension ChatViewController: UICollectionViewDataSource, UICollectionViewDelegate {
+    /// 消息列表开始滚动时立即平滑关闭已打开的 Popover 浮层菜单
+    public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        if let popover = activePopoverMenu {
+            popover.dismiss(animated: true)
+            activePopoverMenu = nil
+        }
+    }
+
     public func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
         messages.count
     }
@@ -2668,8 +3279,20 @@ extension ChatViewController: UICollectionViewDataSource, UICollectionViewDelega
             self?.handleTapMessage(msg)
         }
         cell.onLongPressBubble = { [weak self, weak cell] in
-            guard let self, !self.isMultiSelecting else { return }
+            guard let self, !self.isMultiSelecting, msg.type != .notice else { return }
             self.presentMessageActions(for: msg, anchorView: cell?.bubbleContainer)
+        }
+        cell.onTapNoticeSegment = { [weak self] segment in
+            guard let self else { return }
+            let payload = MessageNoticeEntityTapPayload(
+                conversationId: self.conversationId,
+                conversationType: self.conversationType,
+                messageId: msg.messageId,
+                segment: segment
+            )
+            Task { @MainActor in
+                _ = await self.kit.intents.emit(Intents.messageNoticeEntityTap, payload)
+            }
         }
         cell.onLongPressAvatar = { [weak self] in
             guard let self, !self.isMultiSelecting else { return }

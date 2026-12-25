@@ -2,6 +2,30 @@
 
 所有 `EMKit`（环信 UIKit 5.x iOS 端）的重要变更均记录在本文件中。
 
+## [0.4.1] - 2026-12-25
+
+- **修改人**：dujiepeng
+- **修改时间**：2026-12-25
+- **修改版本**：`0.4.1`
+- **修改内容**：
+  1. **同步 `spec/catalog.json v0.4.0` 最新生成契约（`Sources/EMKit/Catalog.swift`、`Sources/EMKit/Models.swift`）**：
+     - 同步 `MessageType.notice`、`MessageTypeIds.notice`、`NoticeSegmentKind`、`NoticeSegment`、`NoticeBody`、`Message.notice`、`Message.isListened`、`Ops.messageInsertNotice`、`Intents.messageNoticeEntityTap` 与 `SlotIds.messageItem`；
+     - 新增 `Message.makeNotice(...)`、`NoticeBody.plainText`、`NoticeCodec`（JSON 双向编解码）以及保留扩展名的文件名中间省略工具 `EMTextTruncator.middleTruncateFileName(_:maxLength:)`，并升级 `Message.previewText` 支持拼接 `notice.segments` 纯文本。
+  2. **内置默认插件 `builtin.notice` 与居中无头像灰条渲染（`Sources/EMKit/BuiltinNoticePlugin.swift`、`Sources/EMKit/DataLayerOps.swift`、`Sources/EMKit/SdkBridge.swift`、`Sources/EMKit/UI/ChatViewController.swift`）**：
+     - 注册 `Ops.messageInsertNotice` 并在 `SdkBridge` 实现 `insertNoticeMessage`（幂等写入内存消息窗口、更新会话预览且不增未读、SDK 已登录时尝试本地插入 `EMCustomMessageBody(event: "notice")`）；
+     - 新增默认加载的 `EMKitNoticePlugin`（`id = "builtin.notice"`，支持 `EMKitNoticeConfig` 开关与自定义模板），在 `contact.acceptRequest`、`group.create`、`group.addMembers`、`group.removeMembers`、`message.recall` 及对应 SDK 回调事件时自动写入系统灰条并防本端双写去重，默认绑定 `Intents.messageNoticeEntityTap` 点击高亮人名跳转 `userProfile`；
+     - `MessageCollectionViewCell` 接入 `SlotIds.messageItem` 整行插槽，并对 `MessageType.notice` 渲染居中无头像灰底圆角胶囊（`EMNoticeMessageView`：圆角 `8pt`、灰底、`12pt` 字号、`kind == .user` 实时解析最新昵称主色高亮，基于 `NSLayoutManager` 字形边界精准命中检测，仅高亮片段响应点击）。
+  3. **Popover 菜单动态避让/分页、滚动联动与面板自适应高度（`Sources/EMKit/UI/EMMessagePopoverMenuView.swift`、`Sources/EMKit/UI/ChatViewController.swift`）**：
+     - 抽离可单测的 `EMPopoverLayoutCalculator` 与 `EMPanelLayoutCalculator`：支持上方空间不足自动翻转下方、水平钳制、三角箭头对齐锚点中心、键盘高度避让、短屏行数压减、超 10 项（`5 × 2`）横向分页 `UIScrollView` + `UIPageControl` 且受 `maxPages(3)` 约束；
+     - Reaction 快捷条单行最多展示 6 个表情 + 最右侧 `+` 按钮；长按弹出 Popover 默认收起键盘并监听 `UIResponder.keyboardWillChangeFrameNotification` 动态重算避让；消息列表 `scrollViewWillBeginDragging` 开始滚动时立即平滑关闭已打开的 Popover；
+     - 表情面板（新增 `ComposerEmojiPanelView`）与加号面板（`ComposerPlusGridView`，`4 × 2 = 8` 项/页受 `maxPages` 约束）高度按屏幕高度自适应 `clamp(200, H * 0.36, 300)`。
+  4. **未读数点击即消、语音未听红点与录音浮层、文件/卡片强制尺寸省略约束（`Sources/EMKit/UI/ConversationListViewController.swift`、`Sources/EMKit/UI/ChatViewController.swift`、`Sources/EMKit/Plugin.swift`、`Sources/EMKit/Phase2BuiltinPlugins.swift`）**：
+     - 会话列表点击进入会话时立即清零 `conversation.unreadCount = 0` 并异步同步 SDK 标已读；
+     - 对方语音消息未听时显示 `8 × 8pt` 红点，点击播放后立即置 `isListened = true` 消除小红点并触发声波动画；新增 `EMVoiceRecordingHUD` 按住说话录音浮层（实时计时 + 上滑取消态）；语音气泡宽度按 `1"~60"` 线性钳制在 `[86pt, 206pt]`；
+     - `EMFileBubbleView` 强制固定高度 `64pt`、宽度 `236pt`，文件名单行中间省略（保留扩展名），副标题单行尾部省略；名片卡片（`BuiltinCardPlugin`）与默认位置卡片（`EMLocationBubbleView`）固定 `232 × 68pt` 单行尾部省略；合并转发摘要最多 3 行尾部省略、引用块最多 2 行尾部省略。
+  5. **版本号迭代与单元测试（`Tests/EMKitTests/CatalogV040UpgradeTests.swift`）**：
+     - 迭代 `EMKitVersion.current` 至 `0.4.1`，新增 6 组单元测试覆盖全部新能力，`EMKit` 离线单测（43/43）、`EMCallKit` 单测（8/8）与 `EasemobDemo` 模拟器编译全部通过。
+
 ## [0.4.0] - 2026-12-25
 
 - **修改人**：dujiepeng

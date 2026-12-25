@@ -1832,6 +1832,8 @@ public final class ChatViewController: UIViewController {
     }()
 
     private let inputBar = UIView()
+    /// 供内置 `@` 提及浮层锚定在输入栏正上方的顶部锚点
+    var composerAnchorTop: NSLayoutYAxisAnchor { inputBar.topAnchor }
     private let voiceToggleBtn = UIButton(type: .system)
     private let inputTextView = UITextView()
     private let placeholderLabel = UILabel()
@@ -2298,6 +2300,12 @@ public final class ChatViewController: UIViewController {
             name: EMKitChatNotifications.enterMultiSelect,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleMentionInsertText(_:)),
+            name: EMKitChatNotifications.mentionInsertText,
+            object: nil
+        )
     }
 
     @objc private func handleRefreshChatUI(_ note: Notification) {
@@ -2334,6 +2342,23 @@ public final class ChatViewController: UIViewController {
         }
         let initialId = note.userInfo?["messageId"] as? String
         enterMultiSelectMode(initialMessageId: initialId)
+    }
+
+    /// 处理 `@` 提及插件发来的文本插入指令（支持直接插入或替换末尾 `@关键词`）
+    @objc private func handleMentionInsertText(_ note: Notification) {
+        guard let targetConv = note.userInfo?["conversationId"] as? String,
+              targetConv == conversationId,
+              let insertText = note.userInfo?["text"] as? String else { return }
+        let replaceAtKeyword = (note.userInfo?["replaceAtKeyword"] as? Bool) ?? false
+        var current = inputTextView.text ?? ""
+        if replaceAtKeyword, let atIdx = current.lastIndex(of: "@") {
+            current.replaceSubrange(atIdx..<current.endIndex, with: insertText)
+        } else {
+            current.append(insertText)
+        }
+        inputTextView.text = current
+        updateInputAppearance()
+        inputTextView.becomeFirstResponder()
     }
 
     /// 刷新聊天页级插槽（`chat.background`、`chat.headerTitle`、`chat.banner` 与 `composer.top`）
@@ -3222,12 +3247,49 @@ public final class ChatViewController: UIViewController {
 extension ChatViewController: UITextViewDelegate, AVAudioPlayerDelegate, UIDocumentInteractionControllerDelegate {
     public func textViewDidChange(_ textView: UITextView) {
         updateInputAppearance()
+        // 群聊输入框文本变化时检测是否处于 `@关键词` 态并通知 builtin.mention 插件弹出/更新成员浮层
+        if conversationType == .group {
+            let currentText = textView.text ?? ""
+            let keyword = EMKitMentionPlugin.extractActiveAtKeyword(from: currentText)
+            var userInfo: [String: Any] = [
+                "conversationId": conversationId,
+                "conversationType": conversationType.rawValue,
+                "text": currentText,
+            ]
+            if let keyword {
+                userInfo["keyword"] = keyword
+            }
+            NotificationCenter.default.post(
+                name: EMKitChatNotifications.mentionInputChanged,
+                object: self,
+                userInfo: userInfo
+            )
+        }
     }
 
     public func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
         if text == "\n" {
             didTapSend()
             return false
+        }
+        // 群聊支持整块退格删除紧邻的 `@昵称 `
+        if conversationType == .group, text.isEmpty, range.length == 1, let current = textView.text, !current.isEmpty {
+            let ns = current as NSString
+            if range.location + range.length <= ns.length {
+                let prefix = ns.substring(to: range.location + range.length)
+                if prefix.hasSuffix(" "), let atRange = prefix.range(of: "@", options: .backwards) {
+                    let mentionToken = String(prefix[atRange.lowerBound...])
+                    // 仅当 `@` 到末尾空格之间无其他空格时视为完整 `@昵称 ` 块并整块删除
+                    let body = mentionToken.dropFirst().dropLast()
+                    if !body.isEmpty && !body.contains(" ") && !body.contains("\n") {
+                        let startOffset = (prefix[..<atRange.lowerBound] as NSString).length
+                        let removeRange = NSRange(location: startOffset, length: (mentionToken as NSString).length)
+                        textView.text = ns.replacingCharacters(in: removeRange, with: "")
+                        updateInputAppearance()
+                        return false
+                    }
+                }
+            }
         }
         return true
     }
@@ -3247,12 +3309,17 @@ extension ChatViewController: UITextViewDelegate, AVAudioPlayerDelegate, UIDocum
 // MARK: - UICollectionViewDataSource & UICollectionViewDelegate
 
 extension ChatViewController: UICollectionViewDataSource, UICollectionViewDelegate {
-    /// 消息列表开始滚动时立即平滑关闭已打开的 Popover 浮层菜单
+    /// 消息列表开始滚动时立即平滑关闭已打开的 Popover 浮层菜单与 `@` 提及选择浮层
     public func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         if let popover = activePopoverMenu {
             popover.dismiss(animated: true)
             activePopoverMenu = nil
         }
+        NotificationCenter.default.post(
+            name: EMKitChatNotifications.mentionDismissPicker,
+            object: nil,
+            userInfo: ["conversationId": conversationId]
+        )
     }
 
     public func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {

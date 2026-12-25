@@ -28,6 +28,7 @@ extension Kit {
             BuiltinForwardPlugin(),
             BuiltinReportPlugin(),
             EMKitNoticePlugin(),
+            EMKitMentionPlugin(),
         ]
         try? installPlugins(builtins)
         if !config.plugins.isEmpty {
@@ -57,6 +58,7 @@ extension Kit {
             BuiltinForwardPlugin(),
             BuiltinReportPlugin(),
             EMKitNoticePlugin(),
+            EMKitMentionPlugin(),
         ]
         try installPlugins(builtins)
         if !config.plugins.isEmpty {
@@ -184,6 +186,48 @@ extension Kit {
                 conversationId: input.conversationId,
                 messageId: input.messageId
             )
+        }
+
+        // MARK: Phase 4 群消息已读回执 Ops
+
+        register(Ops.messageSendGroupReadAck, ownerId: "kit") { input, _ in
+            try await SdkBridge.shared.sendGroupReadAck(
+                conversationId: input.groupId,
+                messageId: input.messageId,
+                content: input.content
+            )
+        }
+
+        register(Ops.messageFetchGroupReadAcks, ownerId: "kit") { input, _ in
+            try await SdkBridge.shared.fetchGroupReadAcks(
+                groupId: input.groupId,
+                messageId: input.messageId,
+                cursor: input.cursor,
+                limit: input.pageSize
+            )
+        }
+
+        // MARK: Phase 4 在线状态 Presence Ops（按需调用，不安装插件时零触发）
+
+        register(Ops.presenceSubscribe, ownerId: "kit") { input, _ in
+            let statuses = try await SdkBridge.shared.subscribePresence(
+                userIds: input.userIds,
+                expirySeconds: input.expirySeconds
+            )
+            return PresenceSubscribeOutput(statuses: statuses)
+        }
+
+        register(Ops.presenceUnsubscribe, ownerId: "kit") { input, _ in
+            try await SdkBridge.shared.unsubscribePresence(userIds: input.userIds)
+        }
+
+        register(Ops.presenceFetchStatus, ownerId: "kit") { input, _ in
+            let statuses = try await SdkBridge.shared.fetchPresenceStatus(userIds: input.userIds)
+            return PresenceFetchStatusOutput(statuses: statuses)
+        }
+
+        register(Ops.presencePublish, ownerId: "kit") { input, _ in
+            try await SdkBridge.shared.publishPresence(statusDescription: input.description)
         }
 
         register(Ops.messageDownloadAttachment, ownerId: "kit") { input, _ in
@@ -482,13 +526,17 @@ extension Kit {
                 body: body,
                 ext: ext,
                 type: type,
-                trackingId: msg.localId
+                trackingId: msg.localId,
+                isNeedReadReceipt: msg.isNeedGroupAck == true
             )
 
-            // 4. 构造服务端确认消息并保留拦截器修改后的 ext
+            // 4. 构造服务端确认消息并保留拦截器修改后的 ext 与群已读标记
             var confirmed = await MainActor.run { SdkBridge.shared.messageFromSdk(sent) }
             confirmed.localId = localId
             confirmed.ext = ext
+            if msg.isNeedGroupAck == true {
+                confirmed.isNeedGroupAck = true
+            }
 
             // 5. 替换本地占位消息
             await MainActor.run {

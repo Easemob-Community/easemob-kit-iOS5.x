@@ -152,8 +152,29 @@ final class ConversationCell: UITableViewCell {
         pinIcon.tintColor = theme.primaryColor
         pinIcon.isHidden = !conv.isPinned
 
-        previewLabel.text = conv.lastMessage?.previewText ?? "暂无消息"
-        previewLabel.textColor = theme.mutedColor
+        // 若会话存在未读 `@我` / `@所有人` 提醒，在预览前高亮红色 `[有人@我]` 标签
+        let basePreview = conv.lastMessage?.previewText ?? "暂无消息"
+        if conv.hasMentionMe == true {
+            let attr = NSMutableAttributedString(
+                string: "[有人@我] ",
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: 13.5, weight: .semibold),
+                    .foregroundColor: theme.badgeColor,
+                ]
+            )
+            attr.append(NSAttributedString(
+                string: basePreview,
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: 13.5, weight: .regular),
+                    .foregroundColor: theme.mutedColor,
+                ]
+            ))
+            previewLabel.attributedText = attr
+        } else {
+            previewLabel.attributedText = nil
+            previewLabel.text = basePreview
+            previewLabel.textColor = theme.mutedColor
+        }
 
         timeLabel.text = Self.formatTime(conv.lastMessageAt)
         timeLabel.textColor = theme.mutedColor
@@ -437,8 +458,8 @@ extension ConversationListViewController: UITableViewDataSource, UITableViewDele
     public func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         let conv = filteredConversations[indexPath.row]
-        // 点击进入会话时立即清零内存未读数，消除红点角标零延迟，并异步同步 SDK 标已读
-        if conv.unreadCount > 0 {
+        // 点击进入会话时立即清零内存未读数与 `@我` 提醒，消除红点角标零延迟，并异步同步 SDK 标已读
+        if conv.unreadCount > 0 || conv.hasMentionMe == true {
             SdkBridge.shared.clearConversationUnreadLocally(conversationId: conv.conversationId)
             let markCtx = kit.makeInternalCtx(flowName: PageIds.conversationList)
             let targetId = conv.conversationId

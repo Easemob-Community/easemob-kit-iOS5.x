@@ -598,3 +598,178 @@ try Kit.shared.setupStrict(config: config)
 - **插件冲突检测**：如果两个第三方插件同时注册同一个 Op 或消息渲染器，且后加载插件未在 `replaces` 中显式声明替换前一个插件的 `id`，`setupStrict(config:)` 会直接抛出 `KitError.pluginConflict(resource:existingOwner:newOwner:)`，明确指出冲突资源与双方插件 ID。
 - **前置依赖校验**：插件可通过 `requires: [String]` 声明依赖的其他插件 ID；若前置插件尚未安装，`setupStrict(config:)` 会抛出 `KitError.pluginDependencyMissing(pluginId:required:)`。
 - **替换内置插件属于正常扩展**：第三方插件替换 `builtin.*` 或 `kit` 所注册的资源时不会触发冲突错误。
+
+---
+
+## v0.4.x ~ v0.5.0 扩展能力与 P0 插件完整示例
+
+### 1. `KitAction` 自定义 `UIImage` 与 `UIView` 图标（Popover / 加号面板统一生效）
+
+自 `v0.4.2` 起，`KitAction` 图标渲染严格遵循四档优先级：`iconViewBuilder`（任意自定义 `UIView`） > `iconImage`（真实 `UIImage`） > `icon`（SF Symbol 名称） > 内置默认 SF Symbol 映射，在 5 列网格 Popover 长按菜单与底部加号面板中一致生效：
+
+```swift
+import EMKit
+import SwiftUI
+import UIKit
+
+// 1. 传入真实本地/网络 UIImage（iconImage）
+let orderAction = KitAction(
+    id: "custom.sendOrder",
+    label: "发送订单",
+    iconImage: UIImage(named: "ic_order_bag"),
+    placement: .plusGrid
+) {
+    MyOrderRouter.openOrderPicker()
+}
+
+// 2. 传入任意自定义 UIView（iconViewBuilder，例如带红点角标的图标或 SwiftUI 包装视图）
+let vipAction = KitAction(
+    id: "custom.vipService",
+    label: "专属客服",
+    iconViewBuilder: {
+        let box = UIView()
+        let img = UIImageView(image: UIImage(systemName: "crown.fill"))
+        img.tintColor = UIColor.systemOrange
+        img.contentMode = .scaleAspectFit
+        img.frame = CGRect(x: 0, y: 0, width: 24, height: 24)
+        let dot = UIView(frame: CGRect(x: 18, y: 0, width: 6, height: 6))
+        dot.backgroundColor = .systemRed
+        dot.layer.cornerRadius = 3
+        box.addSubview(img)
+        box.addSubview(dot)
+        return box
+    },
+    placement: .plusGrid
+) {
+    MyVipService.open()
+}
+
+Kit.shared.customizeActions(for: ActionListIds.composerPlus) { defaults in
+    defaults + [orderAction, vipAction]
+}
+```
+
+### 2. 内置系统灰条插件 `EMKitNoticePlugin`（`builtin.notice`）
+
+`EMKitNoticePlugin` 在 `Kit.shared.setup(config:)` 时默认加载，自动在好友通过、建群、拉人、踢人、撤回消息时写入居中无头像灰条，且支持点击高亮人名跳转资料页。宿主可通过 `replaces: [EMKitNoticePlugin.pluginId]` 自定义灰条模板或关闭自动写入：
+
+```swift
+import EMKit
+
+// 自定义系统灰条模板并替换默认内置插件
+var noticeConfig = EMKitNoticeConfig.default
+noticeConfig.contactAcceptedTemplate = { userId, displayName in
+    NoticeBody(
+        templateId: "contact.accepted",
+        segments: [
+            NoticeSegment(kind: .text, text: "已与 "),
+            NoticeSegment(kind: .user, text: displayName, userId: userId),
+            NoticeSegment(kind: .text, text: " 成为好友，快来聊天吧！"),
+        ],
+        fallbackText: "已与 \(displayName) 成为好友，快来聊天吧！"
+    )
+}
+
+// 宿主也可以主动通过 Ops.messageInsertNotice 插入自定义业务灰条
+Task { @MainActor in
+    let body = NoticeBody(
+        templateId: "order.paid",
+        segments: [
+            NoticeSegment(kind: .text, text: "订单已支付，"),
+            NoticeSegment(kind: .action, text: "查看详情", actionId: "open_order", payload: ["orderId": "ORD_1001"]),
+        ]
+    )
+    _ = try? await Kit.shared.run(
+        Ops.messageInsertNotice,
+        MessageInsertNoticeInput(conversationId: "peer_a", conversationType: .single, notice: body),
+        ctx: Kit.shared.makeInternalCtx()
+    )
+}
+```
+
+### 3. 内置群 `@` 提及插件 `EMKitMentionPlugin`（`builtin.mention`）
+
+`EMKitMentionPlugin` 默认随核心 Kit 加载，无需额外引入 SPM Product：
+- 群聊输入 `@` 自动弹出 `EMMentionPickerView`（支持关键词过滤、群主/管理员 `@所有人`、最大高度 240pt、长昵称单行省略、列表滚动自动关闭）；
+- 群聊长按成员头像（`Intents.messageAvatarLongPress`）自动在输入框插入 `@昵称 ` 并记录目标 `userId`；
+- `beforeSend` 自动写入环信标准扩展字段 `ext["em_at_list"]`（`"ALL"` 或 JSON 数组 `["u1","u2"]`）；
+- `afterReceive` 自动识别 `@我` / `@所有人` 并将 `conversation.hasMentionMe` 置 `true`，会话列表预览前自动高亮红色 `[有人@我]`，进入会话自动清除。
+
+```swift
+import EMKit
+
+// 如需调整浮层最大高度或关闭 `@所有人`，可在安装后直接修改已加载插件的配置：
+if let mentionPlugin = Kit.shared.installedPlugins.first(where: { $0.id == EMKitMentionPlugin.pluginId }) as? EMKitMentionPlugin {
+    mentionPlugin.config = EMKitMentionConfig(
+        enabled: true,
+        maxPickerHeight: 220,
+        allowMentionAll: true
+    )
+}
+```
+
+### 4. 独立产品 `EMKitReadReceipt`（单聊双勾 + 群聊已读人数圆圈 + 已读详情页）
+
+在 Xcode SPM 依赖中勾选 `EMKitReadReceipt` 产品，并在 `KitConfig.plugins` 中显式注入：
+
+```swift
+import EMKit
+import EMKitReadReceipt
+
+let readReceiptPlugin = EMKitReadReceiptPlugin(
+    config: EMKitReadReceiptConfig(
+        enableGroupReadReceipt: true,       // 群聊发送自动标记需要群已读回执
+        autoSendGroupReadAckOnReceive: true, // 收到需回执群消息自动发送已读回执
+        enableSingleReadReceipt: true       // 单聊展示已送达单勾 / 已读主题色双勾
+    )
+)
+
+let config = KitConfig(
+    tokenProvider: { userId in try await MyAppServer.fetchToken(userId: userId) },
+    plugins: [readReceiptPlugin]
+)
+try Kit.shared.setupStrict(config: config)
+
+// 如需接管点击群聊已读人数圆圈的跳转行为，可重绑 Intents.messageReadAckDetailTap：
+Kit.shared.intents.bind(Intents.messageReadAckDetailTap) { payload in
+    await MainActor.run {
+        let vc = EMMessageReadAckDetailViewController(
+            groupId: payload.groupId,
+            messageId: payload.messageId,
+            pageSize: 20,
+            kit: .shared
+        )
+        Kit.shared.topViewController()?.navigationController?.pushViewController(vc, animated: true)
+    }
+}
+```
+
+### 5. 独立产品 `EMKitPresence`（在线状态，未安装时零请求）
+
+环信 Presence 为增值服务，未安装 `EMKitPresence` 时核心 Kit 零 Presence 请求、零代理注册。在 Xcode SPM 依赖中勾选 `EMKitPresence` 产品并注入：
+
+```swift
+import EMKit
+import EMKitPresence
+
+let presencePlugin = EMKitPresencePlugin(
+    config: EMKitPresenceConfig(
+        defaultExpirySeconds: 7 * 24 * 3600, // 订阅有效期 7 天
+        autoPublishOnLogin: true,            // 登录后自动发布初始在线状态
+        initialStatusDescription: "在线"
+    )
+)
+
+let config = KitConfig(
+    tokenProvider: { userId in try await MyAppServer.fetchToken(userId: userId) },
+    plugins: [presencePlugin]
+)
+try Kit.shared.setupStrict(config: config)
+
+// 宿主随时可以发布自定义状态（自动映射到在线绿 / 忙碌橙 / 离开黄 / 离线灰圆点与副标题）：
+Task { @MainActor in
+    try? await presencePlugin.publishStatus("忙碌")
+    // 也可主动批量订阅或取消订阅指定用户
+    _ = try? await presencePlugin.subscribe(userIds: ["user_a", "user_b"])
+}
+```

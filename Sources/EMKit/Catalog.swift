@@ -1,5 +1,5 @@
 // 由 tools/catalog/gen.mjs 根据 spec/catalog.json 生成，请勿手工修改。
-// catalog version 0.4.0
+// catalog version 0.5.0
 
 import Foundation
 
@@ -95,8 +95,9 @@ public struct Conversation: Sendable, Equatable {
     public var isMuted: Bool
     public var name: String?
     public var avatarUrl: String?
+    public var hasMentionMe: Bool?
 
-    public init(conversationId: String, type: ConversationType, unreadCount: Int, lastMessage: Message? = nil, lastMessageAt: Int, isPinned: Bool, isMuted: Bool, name: String? = nil, avatarUrl: String? = nil) {
+    public init(conversationId: String, type: ConversationType, unreadCount: Int, lastMessage: Message? = nil, lastMessageAt: Int, isPinned: Bool, isMuted: Bool, name: String? = nil, avatarUrl: String? = nil, hasMentionMe: Bool? = nil) {
         self.conversationId = conversationId
         self.type = type
         self.unreadCount = unreadCount
@@ -106,6 +107,7 @@ public struct Conversation: Sendable, Equatable {
         self.isMuted = isMuted
         self.name = name
         self.avatarUrl = avatarUrl
+        self.hasMentionMe = hasMentionMe
     }
 }
 
@@ -137,8 +139,11 @@ public struct Message: Sendable, Equatable {
     public var ext: [String: String]
     public var notice: NoticeBody?
     public var isListened: Bool?
+    public var isNeedGroupAck: Bool?
+    public var groupAckCount: Int?
+    public var isReadAcked: Bool?
 
-    public init(messageId: String, localId: String, conversationId: String, conversationType: ConversationType, from: String, to: String, type: MessageType, text: String? = nil, attachment: Attachment? = nil, location: Location? = nil, card: UserCard? = nil, combine: CombineBody? = nil, quote: QuoteRef? = nil, isEdited: Bool? = nil, editedAt: Int? = nil, isPinned: Bool? = nil, reactions: [ReactionItem]? = nil, threadInfo: ChatThreadInfo? = nil, translation: TranslationResult? = nil, timestamp: Int, localTimestamp: Int, status: MessageStatus, direction: MessageDirection, ext: [String: String], notice: NoticeBody? = nil, isListened: Bool? = nil) {
+    public init(messageId: String, localId: String, conversationId: String, conversationType: ConversationType, from: String, to: String, type: MessageType, text: String? = nil, attachment: Attachment? = nil, location: Location? = nil, card: UserCard? = nil, combine: CombineBody? = nil, quote: QuoteRef? = nil, isEdited: Bool? = nil, editedAt: Int? = nil, isPinned: Bool? = nil, reactions: [ReactionItem]? = nil, threadInfo: ChatThreadInfo? = nil, translation: TranslationResult? = nil, timestamp: Int, localTimestamp: Int, status: MessageStatus, direction: MessageDirection, ext: [String: String], notice: NoticeBody? = nil, isListened: Bool? = nil, isNeedGroupAck: Bool? = nil, groupAckCount: Int? = nil, isReadAcked: Bool? = nil) {
         self.messageId = messageId
         self.localId = localId
         self.conversationId = conversationId
@@ -165,6 +170,9 @@ public struct Message: Sendable, Equatable {
         self.ext = ext
         self.notice = notice
         self.isListened = isListened
+        self.isNeedGroupAck = isNeedGroupAck
+        self.groupAckCount = groupAckCount
+        self.isReadAcked = isReadAcked
     }
 }
 
@@ -450,6 +458,44 @@ public struct NoticeBody: Sendable, Equatable {
         self.templateId = templateId
         self.segments = segments
         self.fallbackText = fallbackText
+    }
+}
+
+/// 群消息单条已读回执记录
+public struct GroupReadAckItem: Sendable, Equatable {
+    public var ackId: String
+    public var messageId: String
+    public var from: String
+    public var content: String?
+    public var count: Int
+    public var timestamp: Int
+
+    public init(ackId: String, messageId: String, from: String, content: String? = nil, count: Int, timestamp: Int) {
+        self.ackId = ackId
+        self.messageId = messageId
+        self.from = from
+        self.content = content
+        self.count = count
+        self.timestamp = timestamp
+    }
+}
+
+/// 用户在线状态（环信 Presence 增值服务）
+public struct PresenceStatus: Sendable, Equatable {
+    public var userId: String
+    public var isOnline: Bool
+    public var statusDescription: String?
+    public var lastTime: Int?
+    public var expiryTime: Int?
+    public var devices: [String]?
+
+    public init(userId: String, isOnline: Bool, statusDescription: String? = nil, lastTime: Int? = nil, expiryTime: Int? = nil, devices: [String]? = nil) {
+        self.userId = userId
+        self.isOnline = isOnline
+        self.statusDescription = statusDescription
+        self.lastTime = lastTime
+        self.expiryTime = expiryTime
+        self.devices = devices
     }
 }
 
@@ -1402,6 +1448,103 @@ public struct MessageInsertNoticeOutput: Sendable, Equatable {
     }
 }
 
+/// message.sendGroupReadAck 的输入
+public struct MessageSendGroupReadAckInput: Sendable, Equatable {
+    public var groupId: String
+    public var messageId: String
+    public var content: String?
+
+    public init(groupId: String, messageId: String, content: String? = nil) {
+        self.groupId = groupId
+        self.messageId = messageId
+        self.content = content
+    }
+}
+
+/// message.fetchGroupReadAcks 的输入
+public struct MessageFetchGroupReadAcksInput: Sendable, Equatable {
+    public var groupId: String
+    public var messageId: String
+    public var cursor: String?
+    public var pageSize: Int
+
+    public init(groupId: String, messageId: String, cursor: String? = nil, pageSize: Int) {
+        self.groupId = groupId
+        self.messageId = messageId
+        self.cursor = cursor
+        self.pageSize = pageSize
+    }
+}
+
+/// message.fetchGroupReadAcks 的输出
+public struct MessageFetchGroupReadAcksOutput: Sendable, Equatable {
+    public var items: [GroupReadAckItem]
+    public var cursor: String?
+    public var hasMore: Bool
+
+    public init(items: [GroupReadAckItem], cursor: String? = nil, hasMore: Bool) {
+        self.items = items
+        self.cursor = cursor
+        self.hasMore = hasMore
+    }
+}
+
+/// presence.subscribe 的输入
+public struct PresenceSubscribeInput: Sendable, Equatable {
+    public var userIds: [String]
+    public var expirySeconds: Int
+
+    public init(userIds: [String], expirySeconds: Int) {
+        self.userIds = userIds
+        self.expirySeconds = expirySeconds
+    }
+}
+
+/// presence.subscribe 的输出
+public struct PresenceSubscribeOutput: Sendable, Equatable {
+    public var statuses: [PresenceStatus]
+
+    public init(statuses: [PresenceStatus]) {
+        self.statuses = statuses
+    }
+}
+
+/// presence.unsubscribe 的输入
+public struct PresenceUnsubscribeInput: Sendable, Equatable {
+    public var userIds: [String]
+
+    public init(userIds: [String]) {
+        self.userIds = userIds
+    }
+}
+
+/// presence.fetchStatus 的输入
+public struct PresenceFetchStatusInput: Sendable, Equatable {
+    public var userIds: [String]
+
+    public init(userIds: [String]) {
+        self.userIds = userIds
+    }
+}
+
+/// presence.fetchStatus 的输出
+public struct PresenceFetchStatusOutput: Sendable, Equatable {
+    public var statuses: [PresenceStatus]
+
+    public init(statuses: [PresenceStatus]) {
+        self.statuses = statuses
+    }
+}
+
+/// presence.publish 的输入
+public struct PresencePublishInput: Sendable, Equatable {
+    public var description: String
+
+    public init(description: String) {
+        self.description = description
+    }
+}
+
 /// contact.addFlow 的输入
 public struct ContactAddFlowInput: Sendable, Equatable {
     public var userId: String
@@ -2162,6 +2305,17 @@ public struct MessageNoticeEntityTapPayload: Sendable, Equatable {
     }
 }
 
+/// message.readAckDetailTap 的载荷
+public struct MessageReadAckDetailTapPayload: Sendable, Equatable {
+    public var groupId: String
+    public var messageId: String
+
+    public init(groupId: String, messageId: String) {
+        self.groupId = groupId
+        self.messageId = messageId
+    }
+}
+
 /// flow.completed 的载荷
 public struct FlowCompletedPayload: Sendable, Equatable {
     public var flow: String
@@ -2388,6 +2542,12 @@ public enum Ops {
     public static let voiceRecord = Op<VoiceRecordInput, VoiceRecordOutput>("voice.record")
     public static let dialogConfirm = Op<DialogConfirmInput, DialogConfirmOutput>("dialog.confirm")
     public static let messageInsertNotice = Op<MessageInsertNoticeInput, MessageInsertNoticeOutput>("message.insertNotice")
+    public static let messageSendGroupReadAck = Op<MessageSendGroupReadAckInput, Void>("message.sendGroupReadAck")
+    public static let messageFetchGroupReadAcks = Op<MessageFetchGroupReadAcksInput, MessageFetchGroupReadAcksOutput>("message.fetchGroupReadAcks")
+    public static let presenceSubscribe = Op<PresenceSubscribeInput, PresenceSubscribeOutput>("presence.subscribe")
+    public static let presenceUnsubscribe = Op<PresenceUnsubscribeInput, Void>("presence.unsubscribe")
+    public static let presenceFetchStatus = Op<PresenceFetchStatusInput, PresenceFetchStatusOutput>("presence.fetchStatus")
+    public static let presencePublish = Op<PresencePublishInput, Void>("presence.publish")
     public static let contactAddFlow = Op<ContactAddFlowInput, Void>("contact.addFlow")
     public static let contactRemoveFlow = Op<ContactRemoveFlowInput, Void>("contact.removeFlow")
     public static let conversationDeleteFlow = Op<ConversationDeleteFlowInput, Void>("conversation.deleteFlow")
@@ -2441,6 +2601,7 @@ public enum Intents {
     public static let groupDetailThreadsTap = Intent<GroupDetailThreadsTapPayload>("groupDetail.threadsTap")
     public static let messageAvatarLongPress = Intent<MessageAvatarLongPressPayload>("messageAvatar.longPress")
     public static let messageNoticeEntityTap = Intent<MessageNoticeEntityTapPayload>("message.noticeEntityTap")
+    public static let messageReadAckDetailTap = Intent<MessageReadAckDetailTapPayload>("message.readAckDetailTap")
 }
 
 public enum PageIds {
@@ -2488,6 +2649,8 @@ public enum PageIds {
     public static let threadChat = "threadChat"
     /// 选择转发目标会话（联系人或群组）
     public static let forwardTarget = "forwardTarget"
+    /// 群消息已读回执成员详情页
+    public static let messageReadAckDetail = "messageReadAckDetail"
 }
 
 public enum EventNames {

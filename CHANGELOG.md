@@ -2,6 +2,29 @@
 
 所有 `EMKit`（环信 UIKit 5.x iOS 端）的重要变更均记录在本文件中。
 
+## [0.5.0] - 2026-12-25
+
+- **修改人**：dujiepeng
+- **修改时间**：2026-12-25
+- **修改版本**：`0.5.0`
+- **修改内容**：
+  1. **同步 `spec/catalog.json v0.5.0` 最新生成契约（`Sources/EMKit/Catalog.swift`）**：
+     - 同步 `Conversation.hasMentionMe`、`Message.isNeedGroupAck` / `groupAckCount` / `isReadAcked`、`GroupReadAckItem`、`PresenceStatus`、`PageIds.messageReadAckDetail`、`Intents.messageReadAckDetailTap` 及 6 个新公开操作（`Ops.messageSendGroupReadAck`、`Ops.messageFetchGroupReadAcks`、`Ops.presenceSubscribe`、`Ops.presenceUnsubscribe`、`Ops.presenceFetchStatus`、`Ops.presencePublish`）。
+  2. **DataLayer 与 SdkBridge 四期能力落地（`Sources/EMKit/DataLayerOps.swift`、`Sources/EMKit/SdkBridge.swift`、`Sources/EMKit/SdkBridgePhase4.swift`）**：
+     - 注册上述 6 个新 Op 默认实现，对接 HyphenateChat 5.2.0 `sendMessageReadReceipts`、`asyncFetchGroupMessageReadUsersFromServer`、`onMessageReadReceipts` 与 `presenceManager` 全套接口，并兼容离线/内存数据层回退；
+     - 进入会话（`clearConversationUnreadLocally` / `openMessageWindow`）时自动清除 `conversation.hasMentionMe = false`；
+     - 严格保证未安装 `EMKitPresence` 时核心 Kit 零 Presence 请求、零代理注册。
+  3. **新增内置默认插件 `EMKitMentionPlugin`（`builtin.mention`，`Sources/EMKit/BuiltinMentionPlugin.swift`、`Sources/EMKit/UI/ChatViewController.swift`、`Sources/EMKit/UI/ConversationListViewController.swift`）**：
+     - 监听 `Intents.messageAvatarLongPress` 与群聊输入栏键入 `@` 弹出群成员选择浮层 `EMMentionPickerView`（支持关键词搜索、`@所有人`、最大高度 240pt、长昵称单行省略、列表滚动自动关闭与 `@昵称 ` 整块退格删除）；
+     - `beforeSend` 自动写入环信标准扩展字段 `ext["em_at_list"]`（`"ALL"` 或 JSON 数组）；`afterReceive` 识别 `@我` / `@所有人` 置 `hasMentionMe = true`，会话列表预览前高亮红色 `[有人@我]`。
+  4. **新增独立 SPM 产品 `EMKitReadReceipt`（`Sources/EMKitReadReceipt/EMKitReadReceiptPlugin.swift`、`Package.swift`）**：
+     - 挂载 `SlotIds.messageBubbleLeadingStatus`：单聊展示已送达单勾 `✓` / 已读主题色双勾 `✓✓`，群聊展示蓝色已读人数圆圈（如 `12`）或未读空心圆环；
+     - 点击群聊已读圆圈触发 `Intents.messageReadAckDetailTap`，推入 `EMMessageReadAckDetailViewController` 分页展示已读群成员列表。
+  5. **新增独立 SPM 产品 `EMKitPresence`（`Sources/EMKitPresence/EMKitPresencePlugin.swift`、`Package.swift`）**：
+     - 安装后按需注册 `EMPresenceManagerDelegate` 并自动订阅/发布在线状态，挂载 `SlotIds.chatHeaderTitle` 展示对端头像 + 在线圆点（在线绿 / 忙碌橙 / 离开黄 / 离线灰）+ 状态副标题并实时刷新。
+  6. **文档、单元测试与版本号迭代（`Sources/EMKit/Models.swift`、`docs/customization.md`、`Tests/EMKitTests/Phase4P0PluginsTests.swift`）**：
+     - 迭代 `EMKitVersion.current` 至 `0.5.0`，在 `docs/customization.md` 补齐 `EMKitMentionPlugin`、`EMKitReadReceipt`、`EMKitPresence`、`EMKitNoticePlugin` 及 `KitAction` 自定义图标的完整 Swift 示例；新增 3 大插件全套离线单元测试并通过全量测试与 `EasemobDemo` 模拟器编译。
+
 ## [0.4.2] - 2026-12-25
 
 - **修改人**：dujiepeng

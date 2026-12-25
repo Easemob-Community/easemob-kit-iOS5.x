@@ -4,8 +4,8 @@ import UIKit
 
 /// EMKit 版本号常量
 public enum EMKitVersion {
-    /// 当前语义化版本（0.4.2：升级 KitAction 支持 iconImage 与 iconViewBuilder 自定义图标视图，统一 Popover 与加号面板三档图标渲染优先级与内置 SF Symbol 兜底映射）
-    public static let current = "0.4.2"
+    /// 当前语义化版本（0.5.0：同步 catalog v0.5.0，新增内置群 @ 提及插件 EMKitMentionPlugin 与独立产品 EMKitReadReceipt、EMKitPresence）
+    public static let current = "0.5.0"
 }
 
 // MARK: - Catalog 模型便利扩展
@@ -576,6 +576,12 @@ public enum EMKitChatNotifications {
     public static let enterMultiSelect = Notification.Name("EMKit.Chat.EnterMultiSelect")
     /// SDK 远端系统事件通知（供 `builtin.notice` 自动插入灰条，userInfo 含 kind / conversationId / conversationType / userId 等）
     public static let sdkNoticeEvent = Notification.Name("EMKit.Sdk.NoticeEvent")
+    /// 请求聊天页输入框插入 `@昵称 ` 文本（userInfo: ["conversationId": String, "text": String, "replaceAtKeyword": Bool]）
+    public static let mentionInsertText = Notification.Name("EMKit.Mention.InsertText")
+    /// 聊天页群聊输入栏文本变化且处于 `@` 触发态时发出（object: ChatViewController, userInfo 含 conversationId / keyword / text）
+    public static let mentionInputChanged = Notification.Name("EMKit.Mention.InputChanged")
+    /// 请求关闭当前打开的群 `@` 提及成员选择浮层（userInfo: ["conversationId": String]）
+    public static let mentionDismissPicker = Notification.Name("EMKit.Mention.DismissPicker")
 }
 
 // MARK: - 统一动作模型（六端一致）

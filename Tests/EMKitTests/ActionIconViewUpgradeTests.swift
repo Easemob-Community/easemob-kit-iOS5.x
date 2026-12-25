@@ -35,8 +35,8 @@ final class ActionIconViewUpgradeTests: EMKitTestCase {
     // MARK: - 1. 版本号与内置默认 SF Symbol 映射校验
 
     func testVersionAndBuiltinSymbolMapping() {
-        // 验证语义化版本号已迭代至 0.4.2
-        XCTAssertEqual(EMKitVersion.current, "0.4.2")
+        // 验证语义化版本号已迭代至 0.5.0
+        XCTAssertEqual(EMKitVersion.current, "0.5.0")
 
         // 验证核心常用动作 ID 均命中预期默认 SF Symbol
         let expectedPairs: [(String, String)] = [

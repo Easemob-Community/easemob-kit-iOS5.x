@@ -68,7 +68,7 @@ public final class SdkBridge: NSObject {
     // MARK: - 内存数据视图（按主键幂等维护）
 
     /// 会话列表（置顶优先，其次按 lastMessageAt 降序）
-    private(set) public var conversations: [Conversation] = []
+    public internal(set) var conversations: [Conversation] = []
 
     /// 消息窗口：conversationId → 消息列表（按 timestamp/messageId 升序）
     public internal(set) var messageWindows: [String: [Message]] = [:]
@@ -116,6 +116,29 @@ public final class SdkBridge: NSObject {
 
     /// 合并转发消息本地缓存（便于发送方或离线测试回放）：messageId → 子消息列表
     public internal(set) var combineMessagesCache: [String: [Message]] = [:]
+
+    // MARK: - 四期内存数据视图（群 @ 提及标记、群已读回执缓存、在线状态 Presence 缓存）
+
+    /// 存在未读 `@我` 或 `@所有人` 提醒的会话 ID 集合
+    public internal(set) var mentionMeConversationIds: Set<String> = []
+
+    /// 群消息已读回执成员本地缓存：messageId → GroupReadAckItem 列表
+    public internal(set) var groupReadAcksCache: [String: [GroupReadAckItem]] = [:]
+
+    /// 用户在线状态缓存：userId → PresenceStatus（仅安装 EMKitPresence 或主动调用 Presence Op 时写入）
+    public internal(set) var presenceCache: [String: PresenceStatus] = [:]
+
+    /// 当前已订阅在线状态的 userId 集合
+    public internal(set) var presenceSubscribedIds: Set<String> = []
+
+    /// Presence 代理是否已按需注册（未安装 EMKitPresence 插件时恒为 false，确保零 Presence 请求）
+    public internal(set) var presenceDelegateRegistered: Bool = false
+
+    /// 累计发起的 Presence 请求次数（供单元测试校验未安装插件时核心 Kit 零 Presence 请求）
+    public internal(set) var presenceRequestCount: Int = 0
+
+    /// 在线状态变更监听表（按 UUID 标识，支持视图销毁时退订）
+    var presenceListeners: [UUID: ([String: PresenceStatus]) -> Void] = [:]
 
     // MARK: - 订阅列表
 
@@ -224,6 +247,10 @@ public final class SdkBridge: NSObject {
         EMClient.shared().contactManager?.removeDelegate(self)
         EMClient.shared().groupManager?.removeDelegate(self)
         EMClient.shared().threadManager?.remove(self)
+        if presenceDelegateRegistered {
+            EMClient.shared().presenceManager?.remove(self)
+            presenceDelegateRegistered = false
+        }
         delegatesRegistered = false
     }
 
@@ -246,11 +273,21 @@ public final class SdkBridge: NSObject {
         threadsById = [:]
         translations = [:]
         combineMessagesCache = [:]
+        mentionMeConversationIds = []
+        groupReadAcksCache = [:]
+        presenceCache = [:]
+        presenceSubscribedIds = []
+        presenceRequestCount = 0
+        if presenceDelegateRegistered {
+            EMClient.shared().presenceManager?.remove(self)
+            presenceDelegateRegistered = false
+        }
         notifyConversationListeners()
         notifyContactListeners()
         notifyContactRequestListeners()
         notifyGroupListeners()
         notifyUserListeners()
+        notifyPresenceListeners()
     }
 
     /// 按 userId 查询内存缓存中的用户资料
@@ -448,7 +485,8 @@ public final class SdkBridge: NSObject {
                 isPinned: sdkConv.isPinned,
                 isMuted: mutedConversationIds.contains(sdkConv.conversationId),
                 name: cachedGroup?.name ?? resolvedNick,
-                avatarUrl: resolvedAvatar
+                avatarUrl: resolvedAvatar,
+                hasMentionMe: mentionMeConversationIds.contains(sdkConv.conversationId)
             )
         }
         conversations = models.sorted { a, b in
@@ -499,11 +537,23 @@ public final class SdkBridge: NSObject {
         await loadConversationListFromSdk()
     }
 
-    /// 立即在内存数据层清零指定会话的未读数并刷新会话列表监听者（点击进入会话时零延迟消除红点）
+    /// 立即在内存数据层清零指定会话的未读数与 `@我` 标记并刷新会话列表监听者（点击进入会话时零延迟消除红点与提醒）
     public func clearConversationUnreadLocally(conversationId: String) {
-        guard let idx = conversations.firstIndex(where: { $0.conversationId == conversationId }) else { return }
+        // 同步清除该会话的 `@我` 未读提醒标记
+        let removedMention = mentionMeConversationIds.remove(conversationId) != nil
+        guard let idx = conversations.firstIndex(where: { $0.conversationId == conversationId }) else {
+            return
+        }
+        var changed = false
         if conversations[idx].unreadCount != 0 {
             conversations[idx].unreadCount = 0
+            changed = true
+        }
+        if conversations[idx].hasMentionMe == true || removedMention {
+            conversations[idx].hasMentionMe = false
+            changed = true
+        }
+        if changed {
             notifyConversationListeners()
         }
     }
@@ -677,6 +727,8 @@ public final class SdkBridge: NSObject {
     // MARK: - 消息窗口与收发操作
 
     public func openMessageWindow(conversationId: String, type: ConversationType, limit: Int = 20) async throws -> [Message] {
+        // 进入会话窗口时自动清除未读数与 `@我` 提醒标记
+        clearConversationUnreadLocally(conversationId: conversationId)
         let sdkConv = EMClient.shared().chatManager?.getConversation(
             conversationId,
             type: type == .group ? .groupChat : .chat,
@@ -872,7 +924,8 @@ public final class SdkBridge: NSObject {
         body: EMMessageBody,
         ext: [String: String]?,
         type: ConversationType,
-        trackingId: String? = nil
+        trackingId: String? = nil,
+        isNeedReadReceipt: Bool = false
     ) async throws -> (sent: EMChatMessage, localId: String) {
         var sdkExt: [String: Any]? = nil
         if let ext, !ext.isEmpty {
@@ -882,6 +935,8 @@ public final class SdkBridge: NSObject {
         }
         let msg = EMChatMessage(conversationID: conversationId, from: from, to: to, body: body, ext: sdkExt)
         msg.chatType = type == .group ? .groupChat : .chat
+        // 若发送前要求已读回执（单聊或群聊），同步设置到 HyphenateChat 5.2.0 消息属性
+        msg.isNeedReadReceipt = isNeedReadReceipt
         let localId = msg.messageId
         let progressKey = trackingId ?? localId
         let hasAttachment = body is EMFileMessageBody
@@ -1368,7 +1423,7 @@ public final class SdkBridge: NSObject {
 
     // MARK: - 内部通知与幂等工具
 
-    private func notifyConversationListeners() {
+    func notifyConversationListeners() {
         let snapshot = conversations
         for l in conversationListeners { l(snapshot) }
     }
@@ -1667,7 +1722,10 @@ public final class SdkBridge: NSObject {
             direction: direction,
             ext: extMap,
             notice: notice,
-            isListened: msgType == .voice ? sdkMsg.isListened : nil
+            isListened: msgType == .voice ? sdkMsg.isListened : nil,
+            isNeedGroupAck: sdkMsg.isNeedReadReceipt ? true : nil,
+            groupAckCount: sdkMsg.groupReadReceiptCount > 0 ? Int(sdkMsg.groupReadReceiptCount) : nil,
+            isReadAcked: sdkMsg.isPeerRead ? true : nil
         )
     }
 }
@@ -1827,6 +1885,20 @@ extension SdkBridge: EMChatManagerDelegate {
                     )
                 }
                 self.applyMessageReactions(conversationId: convId, messageId: msgId, reactions: items)
+            }
+        }
+    }
+
+    nonisolated public func onMessageReadReceipts(_ aReceipts: [EMMessageReadReceipt]) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            for receipt in aReceipts {
+                self.applyMessageReadReceipt(
+                    conversationId: receipt.conversationId,
+                    messageId: receipt.messageId,
+                    isPeerRead: receipt.isPeerReceipt,
+                    groupAckCount: receipt.readCount > 0 ? receipt.readCount : nil
+                )
             }
         }
     }

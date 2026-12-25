@@ -186,7 +186,7 @@ final class Phase1PluginAndUITests: XCTestCase {
         XCTAssertEqual(FlowStepSpecs.groupCreateFlow.map(\.id), ["selectMembers", "fillInfo", "create", "openChat"])
         XCTAssertEqual(PageIds.conversationList, "conversationList")
         XCTAssertEqual(EventNames.featureUnavailable, "feature.unavailable")
-        XCTAssertEqual(EMKitVersion.current, "0.4.1")
+        XCTAssertEqual(EMKitVersion.current, "0.4.2")
     }
 
     /// 验证用户资料缓存订阅、幂等合并写入与批量缺失资料回填（含聊天页/会话/通讯录联动）

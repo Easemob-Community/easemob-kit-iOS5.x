@@ -2,6 +2,21 @@
 
 所有 `EMKit`（环信 UIKit 5.x iOS 端）的重要变更均记录在本文件中。
 
+## [0.4.2] - 2026-12-25
+
+- **修改人**：dujiepeng
+- **修改时间**：2026-12-25
+- **修改版本**：`0.4.2`
+- **修改内容**：
+  1. **升级 `KitAction` 图标能力（`Sources/EMKit/Models.swift`）**：
+     - 新增 `iconImage: UIImage?`（支持宿主传入真实本地/网络 `UIImage`）与 `iconViewBuilder: (@MainActor () -> UIView)?`（支持宿主传入任意自定义 `UIView`，如带角标视图或 SwiftUI `UIHostingController` 视图），保留 `icon: String?`（SF Symbol 名称）100% 向后兼容。
+  2. **统一动作图标渲染器与四档优先级（`Sources/EMKit/UI/EMMessagePopoverMenuView.swift`、`Sources/EMKit/UI/ChatViewController.swift`）**：
+     - 新增公共工具 `EMActionIconRenderer`，统一按 `iconViewBuilder > iconImage > UIImage(systemName: action.icon) > 内置默认 SF Symbol 映射 > ellipsis.circle` 优先级生成固定尺寸图标容器；
+     - 内置默认映射覆盖 `copy/reply/forward/recall/delete/pin/edit/translate/report/favorite/remind/todo` 等消息与加号面板常用动作，未知动作兜底 `ellipsis.circle`；
+     - `EMMessagePopoverMenuView`（5 列网格长按菜单）与 `ComposerPlusGridView`（聊天页加号面板）均接入该统一图标渲染能力。
+  3. **版本号迭代与单元测试（`Tests/EMKitTests/ActionIconViewUpgradeTests.swift`）**：
+     - 迭代 `EMKitVersion.current` 至 `0.4.2`，新增 4 组单元测试全面验证 `iconViewBuilder`、`iconImage`、SF Symbol 与内置默认映射优先级在 Popover 网格和加号面板中的渲染表现。
+
 ## [0.4.1] - 2026-12-25
 
 - **修改人**：dujiepeng

@@ -120,6 +120,8 @@ public final class ComposerPlusGridView: UIView {
 
             let container = UIControl(frame: CGRect(x: x, y: y, width: itemWidth, height: itemHeight))
             container.tag = index
+            // 绑定无障碍标识便于 UI 自动化与单元测试定位单个加号入口
+            container.accessibilityIdentifier = "emkit_plus_action_\(action.id)"
             container.addTarget(self, action: #selector(didTapItem(_:)), for: .touchUpInside)
 
             let iconBoxSize: CGFloat = 50
@@ -135,13 +137,19 @@ public final class ComposerPlusGridView: UIView {
             iconBox.layer.borderColor = theme.lineColor.cgColor
             iconBox.isUserInteractionEnabled = false
 
-            let iconView = UIImageView(frame: CGRect(x: 13, y: 13, width: 24, height: 24))
-            iconView.contentMode = .scaleAspectFit
-            iconView.tintColor = theme.incomingTextColor
-            if let iconName = action.icon {
-                iconView.image = UIImage(systemName: iconName)
-            }
-            iconBox.addSubview(iconView)
+            // 根据动作语义样式决定图标前景色
+            let iconTintColor: UIColor = (action.style == .destructive)
+                ? theme.badgeColor
+                : (action.style == .primary ? theme.primaryColor : theme.incomingTextColor)
+            // 通过统一动作图标渲染器挂载图标容器（iconViewBuilder > iconImage > SF Symbol > 内置默认映射）
+            let iconContainer = EMActionIconRenderer.makeIconContainer(
+                for: action,
+                tintColor: iconTintColor,
+                pointSize: 20,
+                weight: .regular
+            )
+            iconContainer.frame = CGRect(x: 13, y: 13, width: 24, height: 24)
+            iconBox.addSubview(iconContainer)
 
             let titleLabel = UILabel(frame: CGRect(x: 4, y: iconBoxSize + 8, width: itemWidth - 8, height: 16))
             titleLabel.text = action.label

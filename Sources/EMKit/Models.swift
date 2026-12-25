@@ -4,8 +4,8 @@ import UIKit
 
 /// EMKit 版本号常量
 public enum EMKitVersion {
-    /// 当前语义化版本（0.4.1：同步 Catalog v0.4.0，新增 builtin.notice 居中灰条与点击高亮、Popover 动态避让与分页、未读清零与语音红点、文件卡片固定尺寸与中间省略）
-    public static let current = "0.4.1"
+    /// 当前语义化版本（0.4.2：升级 KitAction 支持 iconImage 与 iconViewBuilder 自定义图标视图，统一 Popover 与加号面板三档图标渲染优先级与内置 SF Symbol 兜底映射）
+    public static let current = "0.4.2"
 }
 
 // MARK: - Catalog 模型便利扩展
@@ -603,8 +603,12 @@ public struct KitAction: @unchecked Sendable {
     public let id: String
     /// 展示文案
     public var label: String
-    /// SF Symbols 图标名
+    /// SF Symbols 图标名（向后兼容；优先级低于 iconViewBuilder 与 iconImage）
     public var icon: String?
+    /// 真实图标图片（支持宿主传入本地或网络解码后的 UIImage；优先级高于 icon，低于 iconViewBuilder）
+    public var iconImage: UIImage?
+    /// 自定义图标视图构造器（支持宿主传入任意自定义 UIView，如带角标视图或 SwiftUI UIHostingController 视图；最高优先级）
+    public var iconViewBuilder: (@MainActor () -> UIView)?
     /// 视觉样式
     public var style: KitActionStyle
     /// 副标题
@@ -618,10 +622,12 @@ public struct KitAction: @unchecked Sendable {
     /// 点击执行闭包
     public var perform: @MainActor () -> Void
 
+    /// 标准构造器（支持 SF Symbol 与真实 UIImage，保留单尾随闭包零警告兼容性）
     public init(
         id: String,
         label: String,
         icon: String? = nil,
+        iconImage: UIImage? = nil,
         style: KitActionStyle = .default,
         subtitle: String? = nil,
         badge: String? = nil,
@@ -629,9 +635,44 @@ public struct KitAction: @unchecked Sendable {
         visible: Bool = true,
         perform: @escaping @MainActor () -> Void = {}
     ) {
+        // 赋值动作唯一标识与展示文案
         self.id = id
         self.label = label
+        // 赋值图标源（SF Symbol 名称与真实 UIImage）
         self.icon = icon
+        self.iconImage = iconImage
+        self.iconViewBuilder = nil
+        // 赋值样式、角标、位置、可见性与执行回调
+        self.style = style
+        self.subtitle = subtitle
+        self.badge = badge
+        self.placement = placement
+        self.visible = visible
+        self.perform = perform
+    }
+
+    /// 自定义图标视图构造器（显式传入 iconViewBuilder，用于角标视图或 SwiftUI UIHostingController 等场景）
+    public init(
+        id: String,
+        label: String,
+        icon: String? = nil,
+        iconImage: UIImage? = nil,
+        iconViewBuilder: @escaping @MainActor () -> UIView,
+        style: KitActionStyle = .default,
+        subtitle: String? = nil,
+        badge: String? = nil,
+        placement: KitActionPlacement = .menu,
+        visible: Bool = true,
+        perform: @escaping @MainActor () -> Void = {}
+    ) {
+        // 赋值动作唯一标识与展示文案
+        self.id = id
+        self.label = label
+        // 赋值三档图标源：SF Symbol 名称、真实 UIImage 与自定义 UIView 构造器
+        self.icon = icon
+        self.iconImage = iconImage
+        self.iconViewBuilder = iconViewBuilder
+        // 赋值样式、角标、位置、可见性与执行回调
         self.style = style
         self.subtitle = subtitle
         self.badge = badge

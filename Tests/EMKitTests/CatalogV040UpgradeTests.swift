@@ -28,7 +28,7 @@ final class CatalogV040UpgradeTests: XCTestCase {
     // MARK: - 1. Catalog v0.4.0 契约与版本号校验
 
     func testCatalogV040ContractAndVersion() {
-        XCTAssertEqual(EMKitVersion.current, "0.4.1")
+        XCTAssertEqual(EMKitVersion.current, "0.4.2")
         XCTAssertEqual(MessageType.notice.rawValue, "notice")
         XCTAssertEqual(MessageTypeIds.notice, "notice")
         XCTAssertEqual(Ops.messageInsertNotice.name, "message.insertNotice")

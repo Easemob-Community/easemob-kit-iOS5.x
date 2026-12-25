@@ -272,6 +272,160 @@ public enum EMPanelLayoutCalculator {
     }
 }
 
+// MARK: - 统一动作图标视图渲染器（Popover 网格与加号面板共用）
+
+/// 统一动作图标渲染器：按 `iconViewBuilder > iconImage > UIImage(systemName: action.icon) > 内置默认 SF Symbol 映射 > ellipsis.circle` 优先级生成固定容器内的图标视图
+@MainActor
+public enum EMActionIconRenderer {
+    /// 图标解析命中的来源档位（供调试与单元测试验证渲染优先级）
+    public enum ResolvedSource: String, Sendable, Equatable {
+        /// 最高优先级：宿主传入的自定义 UIView（iconViewBuilder）
+        case customView
+        /// 第二优先级：宿主传入的真实 UIImage（iconImage）
+        case image
+        /// 第三优先级：action.icon 指定的有效系统 SF Symbol
+        case systemSymbol
+        /// 第四优先级：内置动作 ID 默认 SF Symbol 映射或 ellipsis.circle 兜底
+        case builtinFallback
+    }
+
+    /// 图标容器辅助标识（供 UI 自动化与单元测试定位）
+    public static let containerAccessibilityIdentifier = "emkit_action_icon_container"
+
+    /// 图标内部默认 UIImageView 辅助标识（供单元测试验证图片渲染）
+    public static let imageViewAccessibilityIdentifier = "emkit_action_icon_image_view"
+
+    /// 内置动作 ID 到默认 SF Symbol 名称的映射表
+    public static let builtinSymbolMap: [String: String] = [
+        // 消息长按常用动作（覆盖 copy/reply/forward/recall/delete/pin/edit/translate/report/favorite/remind/todo 等）
+        "copy": "doc.on.doc",
+        "reply": "arrowshape.turn.up.left",
+        "quote": "arrowshape.turn.up.left",
+        "forward": "arrowshape.turn.up.right",
+        "recall": "arrow.uturn.backward",
+        "delete": "trash",
+        "pin": "pin",
+        "unpin": "pin.slash",
+        "edit": "pencil",
+        "translate": "globe",
+        "report": "exclamationmark.bubble",
+        "favorite": "star",
+        "collect": "star",
+        "remind": "bell",
+        "todo": "checkmark.circle",
+        "multiSelect": "checkmark.circle",
+        "multi_select": "checkmark.circle",
+        "reaction": "face.smiling",
+        "thread": "text.bubble",
+        "voiceToText": "waveform",
+        // 加号面板常用动作
+        "image": "photo",
+        "camera": "camera",
+        "video": "video",
+        "file": "doc",
+        "location": "location",
+        "card": "person.crop.rectangle",
+        "quickReply": "bolt",
+        "callAudio": "phone",
+        "callVideo": "video.fill",
+    ]
+
+    /// 根据动作 ID 返回内置默认 SF Symbol 名称，未命中时兜底返回 `ellipsis.circle`
+    public static func defaultSymbolName(for actionId: String) -> String {
+        // 先精确匹配动作 ID，再尝试小写匹配，最后兜底 ellipsis.circle
+        if let exact = builtinSymbolMap[actionId] {
+            return exact
+        }
+        if let lower = builtinSymbolMap[actionId.lowercased()] {
+            return lower
+        }
+        return "ellipsis.circle"
+    }
+
+    /// 判定当前动作实际命中的图标来源档位（无 UI 副作用）
+    public static func resolveSource(for action: KitAction) -> ResolvedSource {
+        // 1. 最高优先级：自定义视图构造器
+        if action.iconViewBuilder != nil {
+            return .customView
+        }
+        // 2. 第二优先级：真实 UIImage
+        if action.iconImage != nil {
+            return .image
+        }
+        // 3. 第三优先级：显式传入且可解析的系统 SF Symbol 名称
+        if let iconName = action.icon, !iconName.isEmpty, UIImage(systemName: iconName) != nil {
+            return .systemSymbol
+        }
+        // 4. 第四优先级：内置默认 SF Symbol 映射或兜底
+        return .builtinFallback
+    }
+
+    /// 构造固定尺寸图标容器并按统一优先级挂载图标内容
+    public static func makeIconContainer(
+        for action: KitAction,
+        tintColor: UIColor,
+        pointSize: CGFloat = 17,
+        weight: UIImage.SymbolWeight = .medium
+    ) -> UIView {
+        // 创建承载图标的固定容器，关闭交互透传给外层 UIControl
+        let container = UIView()
+        container.backgroundColor = .clear
+        container.isUserInteractionEnabled = false
+        container.accessibilityIdentifier = containerAccessibilityIdentifier
+
+        // 1. 最高优先级：宿主通过 iconViewBuilder 提供自定义 UIView
+        if let builder = action.iconViewBuilder {
+            let customView = builder()
+            // 统一使用 AutoLayout 填满图标容器，确保各类自定义视图（含 UIHostingController.view）尺寸受控
+            customView.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(customView)
+            NSLayoutConstraint.activate([
+                customView.topAnchor.constraint(equalTo: container.topAnchor),
+                customView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+                customView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                customView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            ])
+            return container
+        }
+
+        // 构造用于第 2 / 3 / 4 档的 UIImageView
+        let imageView = UIImageView()
+        imageView.contentMode = .scaleAspectFit
+        imageView.tintColor = tintColor
+        imageView.isUserInteractionEnabled = false
+        imageView.accessibilityIdentifier = imageViewAccessibilityIdentifier
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+
+        // 2. 第二优先级：宿主传入的真实 UIImage
+        if let customImage = action.iconImage {
+            imageView.image = customImage
+        } else {
+            // 3. 第三优先级：action.icon 指定的系统 SF Symbol
+            let symbolConfig = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
+            if let iconName = action.icon,
+               !iconName.isEmpty,
+               let symbolImage = UIImage(systemName: iconName, withConfiguration: symbolConfig) {
+                imageView.image = symbolImage
+            } else {
+                // 4. 第四优先级：内置动作 ID 默认 SF Symbol 映射，最终兜底 ellipsis.circle
+                let fallbackName = defaultSymbolName(for: action.id)
+                imageView.image = UIImage(systemName: fallbackName, withConfiguration: symbolConfig)
+                    ?? UIImage(systemName: "ellipsis.circle", withConfiguration: symbolConfig)
+            }
+        }
+
+        // 将 UIImageView 铺满图标容器
+        container.addSubview(imageView)
+        NSLayoutConstraint.activate([
+            imageView.topAnchor.constraint(equalTo: container.topAnchor),
+            imageView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            imageView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+        ])
+        return container
+    }
+}
+
 // MARK: - 内置 5 列分页网格 Popover 气泡长按菜单
 
 /// 内置 5 列分页网格 Popover 浮层菜单（当 `kit.messageMenuStyle == .popover` 时弹出）：
@@ -646,7 +800,7 @@ public final class EMMessagePopoverMenuView: UIView {
         }
     }
 
-    /// 构造单个网格动作项（上方 SF Symbol 图标 + 下方居中短标题）
+    /// 构造单个网格动作项（上方统一优先级图标容器 + 下方居中短标题）
     private func makeActionItemView(action: KitAction, index: Int) -> UIControl {
         let item = UIControl()
         item.tag = index
@@ -655,17 +809,19 @@ public final class EMMessagePopoverMenuView: UIView {
         item.accessibilityLabel = action.label
         item.accessibilityIdentifier = "emkit_popover_action_\(action.id)"
 
+        // 根据动作语义样式决定图标与标题前景色
         let tintColor: UIColor = (action.style == .destructive)
             ? theme.badgeColor
             : (action.style == .primary ? theme.primaryColor : theme.incomingTextColor)
 
-        let iconView = UIImageView()
-        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)
-        iconView.image = UIImage(systemName: action.icon ?? "ellipsis.circle", withConfiguration: symbolConfig)
-        iconView.tintColor = tintColor
-        iconView.contentMode = .scaleAspectFit
-        iconView.isUserInteractionEnabled = false
-        iconView.translatesAutoresizingMaskIntoConstraints = false
+        // 使用统一动作图标渲染器（iconViewBuilder > iconImage > SF Symbol > 内置默认映射）
+        let iconContainer = EMActionIconRenderer.makeIconContainer(
+            for: action,
+            tintColor: tintColor,
+            pointSize: 17,
+            weight: .medium
+        )
+        iconContainer.translatesAutoresizingMaskIntoConstraints = false
 
         let titleLabel = UILabel()
         titleLabel.text = action.label
@@ -678,16 +834,16 @@ public final class EMMessagePopoverMenuView: UIView {
         titleLabel.isUserInteractionEnabled = false
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        item.addSubview(iconView)
+        item.addSubview(iconContainer)
         item.addSubview(titleLabel)
 
         NSLayoutConstraint.activate([
-            iconView.topAnchor.constraint(equalTo: item.topAnchor, constant: 6),
-            iconView.centerXAnchor.constraint(equalTo: item.centerXAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 22),
-            iconView.heightAnchor.constraint(equalToConstant: 22),
+            iconContainer.topAnchor.constraint(equalTo: item.topAnchor, constant: 6),
+            iconContainer.centerXAnchor.constraint(equalTo: item.centerXAnchor),
+            iconContainer.widthAnchor.constraint(equalToConstant: 22),
+            iconContainer.heightAnchor.constraint(equalToConstant: 22),
 
-            titleLabel.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: 4),
+            titleLabel.topAnchor.constraint(equalTo: iconContainer.bottomAnchor, constant: 4),
             titleLabel.leadingAnchor.constraint(equalTo: item.leadingAnchor, constant: 2),
             titleLabel.trailingAnchor.constraint(equalTo: item.trailingAnchor, constant: -2),
             titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: item.bottomAnchor, constant: -4),

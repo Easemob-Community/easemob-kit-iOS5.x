@@ -2,6 +2,35 @@
 
 所有 `EMKit`（环信 UIKit 5.x iOS 端）的重要变更均记录在本文件中。
 
+## [0.4.0] - 2026-12-25
+
+- **修改人**：dujiepeng
+- **修改时间**：2026-12-25
+- **修改版本**：`0.4.0`
+- **修改内容**：
+  1. **同步 `spec/catalog.json v0.3.0` 最新生成契约（`Sources/EMKit/Catalog.swift`）**：
+     - 新增 5 个插槽常量：`SlotIds.chatBackground`、`SlotIds.chatHeaderTitle`、`SlotIds.messageBubbleLeadingStatus`、`SlotIds.groupDetailSections`、`SlotIds.listEmptyState`；
+     - 新增长按消息头像意图 `Intents.messageAvatarLongPress` 及载荷 `MessageAvatarLongPressPayload`。
+  2. **Theme Token 升级与去硬编码（`Sources/EMKit/Models.swift`、`Sources/EMKit/UI/EMKitUIHelpers.swift`、`Sources/EMKit/UI/ChatViewController.swift`、`Sources/EMKit/UI/ConversationListViewController.swift`、`Sources/EMKit/UI/ContactViews.swift`、`Sources/EMKit/UI/GroupViews.swift`）**：
+     - `EMKitTheme` 新增 6 项向后兼容令牌：`avatarCornerRadius`（默认 `10`，传入 `>= 18` 或 `999` 自动按 `min(w, h) / 2` 裁成正圆）、`composerCornerRadius`（默认 `18`）、`showSingleChatSenderName`（默认 `false`）、`showOutgoingSenderName`（默认 `false`）、`bubbleUniformCorners`（默认 `false`）、`unreadBadgeOnAvatar`（默认 `false`）；
+     - 聊天页、会话列表、通讯录、好友申请、用户资料页与群详情页的 `EMAvatarView` 统一读取 `kit.theme.avatarCornerRadius`；
+     - 清理 `EMFileBubbleView` 与 `EMVoiceBubbleView` 的硬编码白底与固定绿，改为按 `isOutgoing` 读取主题收发气泡与文字配色；
+     - 聊天页展开加号面板时右侧 `+` 按钮自动切换为 `xmark.circle`（`×`），收起或弹出键盘时自动还原。
+  3. **挂载全部 5 个新插槽与 `messageAvatarLongPress` 意图**：
+     - `ChatViewController`：底层铺满挂载 `SlotIds.chatBackground`（`isUserInteractionEnabled = false`，有背景时列表透明透出），顶部导航栏支持 `SlotIds.chatHeaderTitle`（直接设为 `navigationItem.titleView`）；
+     - `MessageCollectionViewCell`：气泡外侧挂载 `SlotIds.messageBubbleLeadingStatus`（支撑单双勾/群已读人数圆圈），并为头像绑定 `UILongPressGestureRecognizer` 派发 `Intents.messageAvatarLongPress`；
+     - `ConversationListViewController`：支持 `theme.unreadBadgeOnAvatar` 与 `SlotIds.listEmptyState` 自定义空态；
+     - `GroupInfoDetailViewController`：在基础信息卡片与底部危险操作之间挂载 `SlotIds.groupDetailSections`。
+  4. **开放第 4 档 `MessageMenuPresenter` 与内置 5 列网格 Popover 气泡菜单（`Sources/EMKit/UI/EMMessagePopoverMenuView.swift`、`Sources/EMKit/Kit.swift`、`Sources/EMKit/SdkBridge.swift`、`Sources/EMKit/DataLayerOps.swift`）**：
+     - 在 `KitConfig` 与 `Kit.shared` 开放 `messageMenuStyle: EMMessageMenuStyle = .actionSheet`（`.actionSheet` | `.popover`）与可选自定义 `messageMenuPresenter: EMMessageMenuPresenter?`；
+     - 实现内置 `EMMessagePopoverMenuView`（带指向气泡的三角箭头、5 列网格图标文字、自动过滤不可用动作、底部分割线与快捷 Reaction 表情条 `👍❤️😄🤨😭`）。
+  5. **升级 `MessageBubbleRenderer` 上下文与插件布局配置（`Sources/EMKit/Models.swift`、`Sources/EMKit/Kit.swift`、`Sources/EMKit/Plugin.swift`、`Sources/EMKit/Phase2BuiltinPlugins.swift`、`Sources/EMKitTranslate/EMKitTranslatePlugin.swift`）**：
+     - 新增 `EMMessageRenderContext` 与 `registerMessageRendererWithContext(for:renderer:)`（100% 兼容既有 `registerMessageRenderer(for:renderer:)`）；
+     - `BuiltinQuotePlugin` 支持 `placement: EMQuotePlacement = .top`（`.top` | `.bottom`）；
+     - `EMKitTranslatePlugin` 支持 `style: EMTranslateDisplayStyle = .belowBubble`（`.belowBubble` | `.insideBubble`，`.insideBubble` 时通过上下文渲染器在同一气泡内包装原文、分割线、译文与 `Translated` 标注）。
+  6. **版本号与单元测试（`Tests/EMKitTests/CatalogV030UpgradeTests.swift`）**：
+     - 迭代 `EMKitVersion.current` 至 `0.4.0`，新增 6 组覆盖全部新特性的单元测试，`EMKit` 核心单测、`EMCallKit` 单测与 `EasemobDemo` 编译全绿。
+
 ## [0.3.3] - 2026-12-21
 
 - **修改人**：dujiepeng

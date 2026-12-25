@@ -234,7 +234,25 @@ final class EMFileBubbleView: UIView {
         fatalError("不支持 Storyboard 初始化")
     }
 
-    func configure(attachment: Attachment, isOutgoing: Bool, uploadProgress: Int?, downloadProgress: Int?) {
+    func configure(
+        attachment: Attachment,
+        isOutgoing: Bool,
+        theme: EMKitTheme = .default,
+        uploadProgress: Int?,
+        downloadProgress: Int?
+    ) {
+        // 按收发方向读取主题配色，去除硬编码白底与固定绿
+        backgroundColor = isOutgoing ? theme.outgoingBubbleColor : theme.incomingBubbleColor
+        layer.borderWidth = isOutgoing ? 0 : 0.8
+        layer.borderColor = theme.lineColor.cgColor
+
+        let primaryText = isOutgoing ? theme.outgoingTextColor : theme.incomingTextColor
+        let secondaryText = isOutgoing ? theme.outgoingTextColor.withAlphaComponent(0.78) : theme.mutedColor
+        nameLabel.textColor = primaryText
+        metaLabel.textColor = secondaryText
+        progressBar.trackTintColor = isOutgoing ? theme.outgoingTextColor.withAlphaComponent(0.28) : theme.lineColor
+        progressBar.progressTintColor = isOutgoing ? theme.outgoingTextColor : theme.primaryColor
+
         let fileName = attachment.fileName ?? "未知文件"
         nameLabel.text = fileName
         let sizeText = Self.formatSize(attachment.sizeBytes ?? 0)
@@ -275,10 +293,10 @@ final class EMFileBubbleView: UIView {
             iconBox.backgroundColor = UIColor(red: 201 / 255.0, green: 122 / 255.0, blue: 22 / 255.0, alpha: 1)
             iconImage.image = UIImage(systemName: "doc.zipper")
         case "md", "txt", "json", "swift", "ts", "kt":
-            iconBox.backgroundColor = UIColor(red: 14 / 255.0, green: 138 / 255.0, blue: 120 / 255.0, alpha: 1)
+            iconBox.backgroundColor = isOutgoing ? theme.outgoingTextColor.withAlphaComponent(0.22) : theme.primaryColor
             iconImage.image = UIImage(systemName: "doc.text.fill")
         default:
-            iconBox.backgroundColor = UIColor(red: 74 / 255.0, green: 91 / 255.0, blue: 181 / 255.0, alpha: 1)
+            iconBox.backgroundColor = isOutgoing ? theme.outgoingTextColor.withAlphaComponent(0.22) : UIColor(red: 74 / 255.0, green: 91 / 255.0, blue: 181 / 255.0, alpha: 1)
             iconImage.image = UIImage(systemName: "doc.fill")
         }
     }
@@ -668,7 +686,10 @@ final class MessageCollectionViewCell: UICollectionViewCell {
     private let avatarView = EMAvatarView()
     private let senderLabel = UILabel()
     private let bubbleTopStack = UIStackView()
-    private let bubbleContainer = UIView()
+    /// 气泡外侧/左侧状态插槽容器（挂载 `SlotIds.messageBubbleLeadingStatus`，如单双勾/群已读人数圆圈）
+    let leadingStatusStack = UIStackView()
+    /// 消息气泡容器（internal 便于作为 Popover 浮层菜单锚点）
+    let bubbleContainer = UIView()
     private let contentLabel = UILabel()
     private let thumbImageView = UIImageView()
     private let imageProgressOverlay = UILabel()
@@ -695,6 +716,8 @@ final class MessageCollectionViewCell: UICollectionViewCell {
 
     var onLongPressBubble: (() -> Void)?
     var onTapBubble: (() -> Void)?
+    /// 长按发送者头像回调（用于发出 `Intents.messageAvatarLongPress` 意图）
+    var onLongPressAvatar: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -716,7 +739,11 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         selectCheckView.isHidden = true
         selectCheckView.translatesAutoresizingMaskIntoConstraints = false
 
+        avatarView.isUserInteractionEnabled = true
         avatarView.translatesAutoresizingMaskIntoConstraints = false
+        let avatarLongPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPressAvatar(_:)))
+        avatarLongPress.minimumPressDuration = 0.45
+        avatarView.addGestureRecognizer(avatarLongPress)
 
         senderLabel.font = .systemFont(ofSize: 11)
         senderLabel.setContentHuggingPriority(.required, for: .vertical)
@@ -726,6 +753,12 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         bubbleTopStack.axis = .vertical
         bubbleTopStack.spacing = 4
         bubbleTopStack.translatesAutoresizingMaskIntoConstraints = false
+
+        leadingStatusStack.axis = .horizontal
+        leadingStatusStack.spacing = 4
+        leadingStatusStack.alignment = .center
+        leadingStatusStack.isHidden = true
+        leadingStatusStack.translatesAutoresizingMaskIntoConstraints = false
 
         bubbleContainer.layer.masksToBounds = true
         bubbleContainer.translatesAutoresizingMaskIntoConstraints = false
@@ -787,6 +820,7 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         contentView.addSubview(avatarView)
         contentView.addSubview(senderLabel)
         contentView.addSubview(bubbleTopStack)
+        contentView.addSubview(leadingStatusStack)
         contentView.addSubview(bubbleContainer)
         contentView.addSubview(bubbleBottomStack)
         contentView.addSubview(statusStack)
@@ -865,22 +899,26 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             statusStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
         ])
 
-        // 己方消息约束（右对齐）
+        // 己方消息约束（右对齐，leadingStatusStack 位于气泡外侧即左侧）
         outgoingConstraints = [
             avatarView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
             senderLabel.trailingAnchor.constraint(equalTo: avatarView.leadingAnchor, constant: -10),
             bubbleTopStack.trailingAnchor.constraint(equalTo: avatarView.leadingAnchor, constant: -10),
             bubbleContainer.trailingAnchor.constraint(equalTo: avatarView.leadingAnchor, constant: -10),
+            leadingStatusStack.trailingAnchor.constraint(equalTo: bubbleContainer.leadingAnchor, constant: -6),
+            leadingStatusStack.bottomAnchor.constraint(equalTo: bubbleContainer.bottomAnchor, constant: -2),
             bubbleBottomStack.trailingAnchor.constraint(equalTo: avatarView.leadingAnchor, constant: -10),
             statusStack.trailingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor),
         ]
 
-        // 对方消息约束（左对齐，多选模式时自动跟随 selectCheckView 右移）
+        // 对方消息约束（左对齐，多选模式时自动跟随 selectCheckView 右移，leadingStatusStack 位于气泡外侧即右侧）
         incomingConstraints = [
             avatarView.leadingAnchor.constraint(equalTo: selectCheckView.trailingAnchor, constant: 4),
             senderLabel.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 10),
             bubbleTopStack.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 10),
             bubbleContainer.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 10),
+            leadingStatusStack.leadingAnchor.constraint(equalTo: bubbleContainer.trailingAnchor, constant: 6),
+            leadingStatusStack.bottomAnchor.constraint(equalTo: bubbleContainer.bottomAnchor, constant: -2),
             bubbleBottomStack.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 10),
             statusStack.leadingAnchor.constraint(equalTo: bubbleContainer.leadingAnchor),
         ]
@@ -894,6 +932,12 @@ final class MessageCollectionViewCell: UICollectionViewCell {
 
     @objc private func handleTapBubble() {
         onTapBubble?()
+    }
+
+    @objc private func handleLongPressAvatar(_ gesture: UILongPressGestureRecognizer) {
+        if gesture.state == .began {
+            onLongPressAvatar?()
+        }
     }
 
     func configure(
@@ -978,12 +1022,19 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             name: displaySender,
             seed: senderId.isEmpty ? displaySender : senderId,
             avatarUrl: senderUser?.avatarUrl,
-            cornerRadius: 10,
+            cornerRadius: theme.avatarCornerRadius,
             fontSize: 14
         )
 
+        // 按主题控制发送者昵称展示（群聊接收方默认展示；单聊接收方与己方由主题开关控制）
         senderLabel.textColor = theme.mutedColor
-        if isGroup && !isOutgoing {
+        let shouldShowSender: Bool
+        if isOutgoing {
+            shouldShowSender = theme.showOutgoingSenderName
+        } else {
+            shouldShowSender = isGroup || theme.showSingleChatSenderName
+        }
+        if shouldShowSender {
             senderLabel.text = displaySender
             senderLabel.isHidden = false
         } else {
@@ -991,11 +1042,26 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             senderLabel.isHidden = true
         }
 
-        // 设计稿气泡圆角与边框：己方翡翠绿，对方纯白带 1px 细边框
+        // 渲染气泡外侧状态插槽（SlotIds.messageBubbleLeadingStatus，如单双勾/群已读人数圆圈）
+        leadingStatusStack.arrangedSubviews.forEach { leadingStatusStack.removeArrangedSubview($0); $0.removeFromSuperview() }
+        let leadingViews = kit.renderSlotViews(for: SlotIds.messageBubbleLeadingStatus, context: slotCtx)
+        for v in leadingViews {
+            leadingStatusStack.addArrangedSubview(v)
+        }
+        leadingStatusStack.isHidden = leadingViews.isEmpty
+
+        // 设计稿气泡圆角与边框：支持 bubbleUniformCorners 切换四角均匀圆角或微直角
         bubbleContainer.layer.cornerRadius = theme.bubbleCornerRadius
-        bubbleContainer.layer.maskedCorners = isOutgoing
-            ? [.layerMinXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-            : [.layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        if theme.bubbleUniformCorners {
+            bubbleContainer.layer.maskedCorners = [
+                .layerMinXMinYCorner, .layerMaxXMinYCorner,
+                .layerMinXMaxYCorner, .layerMaxXMaxYCorner,
+            ]
+        } else {
+            bubbleContainer.layer.maskedCorners = isOutgoing
+                ? [.layerMinXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+                : [.layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        }
         bubbleContainer.backgroundColor = isOutgoing ? theme.outgoingBubbleColor : theme.incomingBubbleColor
         bubbleContainer.layer.borderWidth = isOutgoing ? 0 : 0.8
         bubbleContainer.layer.borderColor = theme.lineColor.cgColor
@@ -1014,7 +1080,28 @@ final class MessageCollectionViewCell: UICollectionViewCell {
         voiceBubbleView.isHidden = true
         NSLayoutConstraint.deactivate(voiceConstraints)
 
-        if let customView = kit.renderCustomMessageBubble(message) {
+        // 构造上下文感知消息渲染上下文（若已注册上下文渲染器，提供默认文本视图供二次包装）
+        var defaultContentView: UIView?
+        if kit.hasContextMessageRenderer(for: message) && message.type == .text {
+            let lbl = UILabel()
+            lbl.font = .systemFont(ofSize: 15)
+            lbl.numberOfLines = 0
+            lbl.textColor = isOutgoing ? theme.outgoingTextColor : theme.incomingTextColor
+            lbl.text = renderText(for: message)
+            defaultContentView = lbl
+        }
+        let renderCtx = EMMessageRenderContext(
+            message: message,
+            isOutgoing: isOutgoing,
+            uploadProgress: uploadProgress,
+            downloadProgress: downloadProgress,
+            isPlayingVoice: isPlayingVoice,
+            readAckCount: 0,
+            defaultView: defaultContentView,
+            kit: kit
+        )
+
+        if let customView = kit.renderCustomMessageBubble(with: renderCtx) {
             bubbleContainer.backgroundColor = .clear
             bubbleContainer.layer.borderWidth = 0
             contentLabel.isHidden = true
@@ -1046,13 +1133,19 @@ final class MessageCollectionViewCell: UICollectionViewCell {
             }
             videoBubbleView.configure(attachment: att, state: state, cacheKey: message.messageId)
         } else if message.type == .file, let att = message.attachment {
-            // 微信风格文件卡片：白底卡片 + 文件名/大小/上传或下载进度 + 右侧着色文档图标
+            // 文件卡片：按收发方向读取主题气泡底色与文字色 + 文件名/大小/上传或下载进度 + 右侧文档图标
             bubbleContainer.backgroundColor = .clear
             bubbleContainer.layer.borderWidth = 0
             contentLabel.isHidden = true
             fileBubbleView.isHidden = false
             NSLayoutConstraint.activate(fileConstraints)
-            fileBubbleView.configure(attachment: att, isOutgoing: isOutgoing, uploadProgress: uploadProgress, downloadProgress: downloadProgress)
+            fileBubbleView.configure(
+                attachment: att,
+                isOutgoing: isOutgoing,
+                theme: theme,
+                uploadProgress: uploadProgress,
+                downloadProgress: downloadProgress
+            )
         } else if message.type == .voice, let att = message.attachment {
             // 微信风格语音条：弹性宽度 + 播放时三道声波逐级律动动画 + 上传/下载进度
             contentLabel.isHidden = true
@@ -1220,6 +1313,8 @@ public final class ChatViewController: UIViewController {
     private var selectedMessageIds: Set<String> = []
     /// 当前临时高亮定位的消息 ID（用于引用/置顶回跳动画）
     private var highlightedMessageId: String?
+    /// 聊天页底层背景容器（挂载 `SlotIds.chatBackground`，不拦截触摸事件）
+    private let chatBackgroundContainer = UIView()
     /// 聊天页顶部横幅插槽容器（SlotIds.chatBanner，支持多渲染器有序叠加）
     private let chatBannerStack = UIStackView()
     /// 输入栏上方插槽容器（SlotIds.composerTop，如引用预览条）
@@ -1454,11 +1549,11 @@ public final class ChatViewController: UIViewController {
         voiceToggleBtn.addTarget(self, action: #selector(toggleVoiceMode), for: .touchUpInside)
         voiceToggleBtn.translatesAutoresizingMaskIntoConstraints = false
 
-        // 自动撑高多行输入框（38pt 起，最多 4 行 104pt 后内部滚动）
+        // 自动撑高多行输入框（38pt 起，最多 4 行 104pt 后内部滚动，圆角读取 theme.composerCornerRadius）
         inputTextView.font = .systemFont(ofSize: 15)
         inputTextView.textColor = theme.incomingTextColor
         inputTextView.backgroundColor = theme.backgroundColor
-        inputTextView.layer.cornerRadius = 18
+        inputTextView.layer.cornerRadius = theme.composerCornerRadius
         inputTextView.layer.borderWidth = 0.5
         inputTextView.layer.borderColor = theme.lineColor.cgColor
         inputTextView.textContainerInset = UIEdgeInsets(top: 9, left: 10, bottom: 9, right: 10)
@@ -1478,7 +1573,7 @@ public final class ChatViewController: UIViewController {
         holdToTalkBtn.setTitleColor(theme.incomingTextColor, for: .normal)
         holdToTalkBtn.titleLabel?.font = .systemFont(ofSize: 14.5, weight: .medium)
         holdToTalkBtn.backgroundColor = theme.backgroundColor
-        holdToTalkBtn.layer.cornerRadius = 18
+        holdToTalkBtn.layer.cornerRadius = theme.composerCornerRadius
         holdToTalkBtn.layer.borderWidth = 0.5
         holdToTalkBtn.layer.borderColor = theme.lineColor.cgColor
         holdToTalkBtn.isHidden = true
@@ -1558,6 +1653,12 @@ public final class ChatViewController: UIViewController {
             multiStack.trailingAnchor.constraint(equalTo: multiSelectBar.trailingAnchor),
         ])
 
+        chatBackgroundContainer.isUserInteractionEnabled = false
+        chatBackgroundContainer.backgroundColor = .clear
+        chatBackgroundContainer.accessibilityIdentifier = "chat_background_slot"
+        chatBackgroundContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        view.addSubview(chatBackgroundContainer)
         view.addSubview(chatBannerStack)
         view.addSubview(collectionView)
         view.addSubview(composerTopStack)
@@ -1580,6 +1681,11 @@ public final class ChatViewController: UIViewController {
         composerTopZeroHeightConstraint.isActive = true
 
         NSLayoutConstraint.activate([
+            chatBackgroundContainer.topAnchor.constraint(equalTo: collectionView.topAnchor),
+            chatBackgroundContainer.bottomAnchor.constraint(equalTo: collectionView.bottomAnchor),
+            chatBackgroundContainer.leadingAnchor.constraint(equalTo: collectionView.leadingAnchor),
+            chatBackgroundContainer.trailingAnchor.constraint(equalTo: collectionView.trailingAnchor),
+
             chatBannerStack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             chatBannerStack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             chatBannerStack.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -1708,7 +1814,7 @@ public final class ChatViewController: UIViewController {
         enterMultiSelectMode(initialMessageId: initialId)
     }
 
-    /// 刷新聊天页级插槽（`chat.banner` 与 `composer.top`）
+    /// 刷新聊天页级插槽（`chat.background`、`chat.headerTitle`、`chat.banner` 与 `composer.top`）
     private func refreshSlotBars() {
         let ctx = SlotRenderContext(
             conversationId: conversationId,
@@ -1717,6 +1823,33 @@ public final class ChatViewController: UIViewController {
             viewController: self,
             kit: kit
         )
+
+        // 1. 底层背景插槽（SlotIds.chatBackground，铺满消息区底层且不拦截触摸）
+        chatBackgroundContainer.subviews.forEach { $0.removeFromSuperview() }
+        let bgViews = kit.renderSlotViews(for: SlotIds.chatBackground, context: ctx)
+        for bg in bgViews {
+            bg.isUserInteractionEnabled = false
+            bg.translatesAutoresizingMaskIntoConstraints = false
+            chatBackgroundContainer.addSubview(bg)
+            NSLayoutConstraint.activate([
+                bg.topAnchor.constraint(equalTo: chatBackgroundContainer.topAnchor),
+                bg.bottomAnchor.constraint(equalTo: chatBackgroundContainer.bottomAnchor),
+                bg.leadingAnchor.constraint(equalTo: chatBackgroundContainer.leadingAnchor),
+                bg.trailingAnchor.constraint(equalTo: chatBackgroundContainer.trailingAnchor),
+            ])
+        }
+        // 有自定义背景时将列表背景置透明以便透出水印/壁纸，否则恢复主题背景色
+        collectionView.backgroundColor = bgViews.isEmpty ? kit.theme.backgroundColor : .clear
+
+        // 2. 导航栏标题区插槽（SlotIds.chatHeaderTitle，若注册了渲染器则直接设为 navigationItem.titleView）
+        let headerTitleViews = kit.renderSlotViews(for: SlotIds.chatHeaderTitle, context: ctx)
+        if let firstTitleView = headerTitleViews.first {
+            navigationItem.titleView = firstTitleView
+        } else {
+            navigationItem.titleView = nil
+        }
+
+        // 3. 顶部横幅插槽（SlotIds.chatBanner）
         chatBannerStack.arrangedSubviews.forEach { chatBannerStack.removeArrangedSubview($0); $0.removeFromSuperview() }
         let bannerViews = kit.renderSlotViews(for: SlotIds.chatBanner, context: ctx)
         for v in bannerViews {
@@ -1725,6 +1858,7 @@ public final class ChatViewController: UIViewController {
         chatBannerZeroHeightConstraint.isActive = bannerViews.isEmpty
         chatBannerStack.isHidden = bannerViews.isEmpty
 
+        // 4. 输入栏上方插槽（SlotIds.composerTop）
         composerTopStack.arrangedSubviews.forEach { composerTopStack.removeArrangedSubview($0); $0.removeFromSuperview() }
         let composerViews = kit.renderSlotViews(for: SlotIds.composerTop, context: ctx)
         for v in composerViews {
@@ -1876,6 +2010,7 @@ public final class ChatViewController: UIViewController {
             isPlusPanelVisible = false
             plusGridView.isHidden = true
             plusGridHeightConstraint.constant = 0
+            updatePlusButtonIcon()
         }
         bottomAnchorConstraint.constant = -keyboardHeight
         UIView.animate(withDuration: duration) {
@@ -1899,8 +2034,16 @@ public final class ChatViewController: UIViewController {
             isPlusPanelVisible = false
             plusGridView.isHidden = true
             plusGridHeightConstraint.constant = 0
+            updatePlusButtonIcon()
             UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() }
         }
+    }
+
+    /// 同步右侧加号按钮图标：展开加号面板时切换为 `xmark.circle`（×），收起时恢复 `plus.circle`
+    private func updatePlusButtonIcon() {
+        let barIconConfig = UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
+        let symbolName = isPlusPanelVisible ? "xmark.circle" : "plus.circle"
+        plusButton.setImage(UIImage(systemName: symbolName, withConfiguration: barIconConfig), for: .normal)
     }
 
     private func scrollToBottom(animated: Bool) {
@@ -2129,6 +2272,7 @@ public final class ChatViewController: UIViewController {
 
     @objc private func togglePlusPanel() {
         isPlusPanelVisible.toggle()
+        updatePlusButtonIcon()
         if isPlusPanelVisible {
             inputTextView.resignFirstResponder()
             plusGridView.isHidden = false
@@ -2369,7 +2513,7 @@ public final class ChatViewController: UIViewController {
         }
     }
 
-    private func presentMessageActions(for message: Message) {
+    private func presentMessageActions(for message: Message, anchorView: UIView? = nil) {
         // 1. 构造核心基础动作（复制、撤回、删除），由内置插件与外部插件通过 customizeMessageActions 扩展
         var defaults: [KitAction] = []
         if message.type == .text, let text = message.text {
@@ -2430,6 +2574,25 @@ public final class ChatViewController: UIViewController {
             kit: kit
         )
         let resolved = kit.resolveMessageActions(context: actionCtx, defaults: defaults)
+
+        // 第 4 档：若宿主注入了自定义 messageMenuPresenter，优先完全交由宿主呈现
+        if let customPresenter = kit.messageMenuPresenter {
+            customPresenter(actionCtx, resolved, anchorView)
+            return
+        }
+
+        // 内置 Popover 5 列网格气泡浮层风格
+        if kit.messageMenuStyle == .popover {
+            let hostContainer = view.window ?? view!
+            EMMessagePopoverMenuView.present(
+                in: hostContainer,
+                anchorView: anchorView,
+                context: actionCtx,
+                actions: resolved,
+                theme: kit.theme
+            )
+            return
+        }
 
         let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
         for item in resolved {
@@ -2504,9 +2667,23 @@ extension ChatViewController: UICollectionViewDataSource, UICollectionViewDelega
         cell.onTapBubble = { [weak self] in
             self?.handleTapMessage(msg)
         }
-        cell.onLongPressBubble = { [weak self] in
+        cell.onLongPressBubble = { [weak self, weak cell] in
             guard let self, !self.isMultiSelecting else { return }
-            self.presentMessageActions(for: msg)
+            self.presentMessageActions(for: msg, anchorView: cell?.bubbleContainer)
+        }
+        cell.onLongPressAvatar = { [weak self] in
+            guard let self, !self.isMultiSelecting else { return }
+            let targetUserId = (msg.direction == .send)
+                ? (SdkBridge.shared.currentUserId ?? msg.from)
+                : msg.from
+            let payload = MessageAvatarLongPressPayload(
+                conversationId: self.conversationId,
+                conversationType: self.conversationType,
+                userId: targetUserId
+            )
+            Task { @MainActor in
+                _ = await self.kit.intents.emit(Intents.messageAvatarLongPress, payload)
+            }
         }
         return cell
     }

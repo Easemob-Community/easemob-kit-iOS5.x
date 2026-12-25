@@ -4,8 +4,8 @@ import UIKit
 
 /// EMKit 版本号常量
 public enum EMKitVersion {
-    /// 当前语义化版本（0.3.3：补齐消息气泡/会话列表/通讯录真实头像与昵称实时渲染，并新增定制化文档实拍效果图）
-    public static let current = "0.3.3"
+    /// 当前语义化版本（0.4.0：同步 Catalog v0.3.0，全面升级 5 大新插槽、Theme Token、Popover 气泡菜单、上下文消息渲染器与插件布局配置）
+    public static let current = "0.4.0"
 }
 
 // MARK: - Catalog 模型便利扩展
@@ -337,6 +337,58 @@ public struct MessageActionContext {
     }
 }
 
+/// 消息长按菜单内置呈现风格
+public enum EMMessageMenuStyle: String, Sendable, Equatable {
+    /// 系统底部 ActionSheet（默认，与一期保持一致）
+    case actionSheet
+    /// 5 列网格 Popover 浮层气泡菜单（含三角箭头与底部快捷 Reaction 表情条）
+    case popover
+}
+
+/// 第 4 档自定义消息菜单呈现器闭包（传入上下文、已解析动作列表与锚点视图）
+public typealias EMMessageMenuPresenter = @MainActor (MessageActionContext, [KitAction], UIView?) -> Void
+
+/// 传给上下文感知消息气泡渲染器的完整上下文对象
+@MainActor
+public struct EMMessageRenderContext {
+    /// 当前消息实体
+    public let message: Message
+    /// 是否为己方发送的消息
+    public let isOutgoing: Bool
+    /// 附件上传进度（0...100，非上传中为 nil）
+    public let uploadProgress: Int?
+    /// 附件下载进度（0...100，非下载中为 nil）
+    public let downloadProgress: Int?
+    /// 当前是否正在播放该条语音消息
+    public let isPlayingVoice: Bool
+    /// 群已读回执人数（单聊或未知时为 0）
+    public let readAckCount: Int
+    /// Kit 默认构造的内部视图（可用于二次包装，例如译文内置气泡）
+    public let defaultView: UIView?
+    /// 当前 Kit 实例
+    public let kit: Kit
+
+    public init(
+        message: Message,
+        isOutgoing: Bool,
+        uploadProgress: Int? = nil,
+        downloadProgress: Int? = nil,
+        isPlayingVoice: Bool = false,
+        readAckCount: Int = 0,
+        defaultView: UIView? = nil,
+        kit: Kit = .shared
+    ) {
+        self.message = message
+        self.isOutgoing = isOutgoing
+        self.uploadProgress = uploadProgress
+        self.downloadProgress = downloadProgress
+        self.isPlayingVoice = isPlayingVoice
+        self.readAckCount = readAckCount
+        self.defaultView = defaultView
+        self.kit = kit
+    }
+}
+
 /// 聊天页与插件间的轻量 UI 协调通知名称（避免插件直接强引用聊天页私有方法）
 public enum EMKitChatNotifications {
     /// 请求聊天页刷新顶部横幅、输入栏插槽与消息列表（userInfo: ["conversationId": String]）
@@ -438,6 +490,18 @@ public struct EMKitTheme: @unchecked Sendable {
     public var badgeColor: UIColor
     /// 气泡圆角
     public var bubbleCornerRadius: CGFloat
+    /// 头像圆角（默认 10；传入 >= 18 或 999 时自动按 min(w, h) / 2 裁成正圆）
+    public var avatarCornerRadius: CGFloat
+    /// 底部输入框圆角（默认 18）
+    public var composerCornerRadius: CGFloat
+    /// 单聊中是否展示对方发送者昵称（默认 false）
+    public var showSingleChatSenderName: Bool
+    /// 是否展示己方发送者昵称（默认 false）
+    public var showOutgoingSenderName: Bool
+    /// 气泡是否四角均匀圆角（true 为四角等圆角，false 保持收发方向微直角）
+    public var bubbleUniformCorners: Bool
+    /// 会话列表未读角标是否叠加在头像右上角（默认 false，显示在行尾）
+    public var unreadBadgeOnAvatar: Bool
 
     public init(
         primaryColor: UIColor = UIColor(red: 14 / 255.0, green: 138 / 255.0, blue: 120 / 255.0, alpha: 1),
@@ -451,7 +515,13 @@ public struct EMKitTheme: @unchecked Sendable {
         lineColor: UIColor = UIColor(red: 228 / 255.0, green: 233 / 255.0, blue: 231 / 255.0, alpha: 1),
         softColor: UIColor = UIColor(red: 237 / 255.0, green: 243 / 255.0, blue: 241 / 255.0, alpha: 1),
         badgeColor: UIColor = UIColor(red: 229 / 255.0, green: 72 / 255.0, blue: 77 / 255.0, alpha: 1),
-        bubbleCornerRadius: CGFloat = 16
+        bubbleCornerRadius: CGFloat = 16,
+        avatarCornerRadius: CGFloat = 10,
+        composerCornerRadius: CGFloat = 18,
+        showSingleChatSenderName: Bool = false,
+        showOutgoingSenderName: Bool = false,
+        bubbleUniformCorners: Bool = false,
+        unreadBadgeOnAvatar: Bool = false
     ) {
         self.primaryColor = primaryColor
         self.outgoingBubbleColor = outgoingBubbleColor
@@ -465,6 +535,12 @@ public struct EMKitTheme: @unchecked Sendable {
         self.softColor = softColor
         self.badgeColor = badgeColor
         self.bubbleCornerRadius = bubbleCornerRadius
+        self.avatarCornerRadius = avatarCornerRadius
+        self.composerCornerRadius = composerCornerRadius
+        self.showSingleChatSenderName = showSingleChatSenderName
+        self.showOutgoingSenderName = showOutgoingSenderName
+        self.bubbleUniformCorners = bubbleUniformCorners
+        self.unreadBadgeOnAvatar = unreadBadgeOnAvatar
     }
 
     /// 默认翡翠绿设计稿主题

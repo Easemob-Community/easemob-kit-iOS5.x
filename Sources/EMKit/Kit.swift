@@ -27,6 +27,9 @@ private final class OpEntry<I: Sendable, O: Sendable>: AnyOpEntry {
 /// 全局消息气泡渲染闭包：返回 nil 表示回退到 kit 默认气泡渲染
 public typealias MessageBubbleRenderer = @MainActor (Message) -> UIView?
 
+/// 上下文感知的全局消息气泡渲染闭包：可访问收发方向、上传下载进度、语音播放状态与默认视图；返回 nil 表示回退到 kit 默认气泡渲染
+public typealias ContextMessageBubbleRenderer = @MainActor (EMMessageRenderContext) -> UIView?
+
 /// 插槽渲染闭包：返回 nil 表示该渲染器在当前上下文不输出视图
 public typealias SlotRenderer = @MainActor (SlotRenderContext) -> UIView?
 
@@ -92,6 +95,12 @@ public final class Kit {
     /// 资料提供器（由宿主可选注入）
     public var userInfoProvider: UserInfoProvider?
 
+    /// 消息长按菜单内置呈现风格（默认 .actionSheet，支持切换为 .popover 5 列网格气泡浮层）
+    public var messageMenuStyle: EMMessageMenuStyle = .actionSheet
+
+    /// 可选自定义第 4 档消息长按菜单呈现器（非空时优先接管菜单弹出）
+    public var messageMenuPresenter: EMMessageMenuPresenter?
+
     // 操作注册表
     private var entries: [String: AnyOpEntry] = [:]
 
@@ -112,6 +121,9 @@ public final class Kit {
 
     // 全局消息渲染器：messageType / customEvent → (ownerId, renderer)
     private var messageRenderers: [String: (ownerId: String, renderer: MessageBubbleRenderer)] = [:]
+
+    // 上下文感知全局消息渲染器：messageType / customEvent → (ownerId, renderer)
+    private var contextMessageRenderers: [String: (ownerId: String, renderer: ContextMessageBubbleRenderer)] = [:]
 
     // 多渲染器插槽表：slotId → 有序渲染器条目列表（同一插槽多个渲染器有序叠加，不互相覆盖）
     private var slotRenderers: [String: [SlotRendererEntry]] = [:]
@@ -146,6 +158,7 @@ public final class Kit {
         flowEventListeners = []
         eventListeners = [:]
         messageRenderers = [:]
+        contextMessageRenderers = [:]
         slotRenderers = [:]
         slotOrderCounter = 0
         actionCustomizers = [:]
@@ -154,6 +167,8 @@ public final class Kit {
         afterReceiveMiddlewares = []
         installedPlugins = []
         userInfoProvider = nil
+        messageMenuStyle = .actionSheet
+        messageMenuPresenter = nil
         theme = .default
     }
 
@@ -345,6 +360,34 @@ public final class Kit {
         messageRenderers[key] = (ownerId, renderer)
     }
 
+    /// 全局注册上下文感知消息渲染器（支持访问 `EMMessageRenderContext` 与 `defaultView`）
+    public func registerMessageRendererWithContext(
+        for key: String,
+        ownerId: String = "host",
+        replaces: Set<String> = [],
+        renderer: @escaping ContextMessageBubbleRenderer
+    ) throws {
+        if let existing = contextMessageRenderers[key] {
+            let canReplace = ownerId == "host"
+                || existing.ownerId.hasPrefix("builtin.")
+                || existing.ownerId == "kit"
+                || replaces.contains(existing.ownerId)
+            if !canReplace && existing.ownerId != ownerId {
+                throw KitError.pluginConflict(resource: "contextMessageRenderer:\(key)", existingOwner: existing.ownerId, newOwner: ownerId)
+            }
+        }
+        contextMessageRenderers[key] = (ownerId, renderer)
+    }
+
+    /// 查询指定消息是否存在上下文感知渲染器（用于决定是否需要预先构造 defaultView）
+    public func hasContextMessageRenderer(for message: Message) -> Bool {
+        if let customEvent = message.ext["__customEvent"], !customEvent.isEmpty,
+           contextMessageRenderers[customEvent] != nil {
+            return true
+        }
+        return contextMessageRenderers[message.type.rawValue] != nil
+    }
+
     /// 渲染消息气泡；优先按自定义事件名（`ext["__customEvent"]`）查找，再按 `message.type` 查找；未命中返回 nil
     public func renderCustomMessageBubble(_ message: Message) -> UIView? {
         if let customEvent = message.ext["__customEvent"], !customEvent.isEmpty,
@@ -356,6 +399,21 @@ public final class Kit {
             return entry.renderer(message)
         }
         return nil
+    }
+
+    /// 渲染上下文感知消息气泡：优先查找 `contextMessageRenderers`，若未命中或返回 nil 则回退兼容旧版 `renderCustomMessageBubble(_:)`
+    public func renderCustomMessageBubble(with context: EMMessageRenderContext) -> UIView? {
+        let message = context.message
+        if let customEvent = message.ext["__customEvent"], !customEvent.isEmpty,
+           let entry = contextMessageRenderers[customEvent],
+           let view = entry.renderer(context) {
+            return view
+        }
+        if let entry = contextMessageRenderers[message.type.rawValue],
+           let view = entry.renderer(context) {
+            return view
+        }
+        return renderCustomMessageBubble(message)
     }
 
     // MARK: - 多渲染器有序叠加插槽系统（SlotIds）
@@ -472,6 +530,9 @@ public final class Kit {
         afterReceiveMiddlewares.removeAll { $0.ownerId == ownerId }
         for (key, entry) in messageRenderers where entry.ownerId == ownerId {
             messageRenderers.removeValue(forKey: key)
+        }
+        for (key, entry) in contextMessageRenderers where entry.ownerId == ownerId {
+            contextMessageRenderers.removeValue(forKey: key)
         }
     }
 

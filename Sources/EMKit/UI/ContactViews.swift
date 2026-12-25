@@ -46,7 +46,7 @@ final class ContactRowCell: UITableViewCell {
     }
 
     func configure(title: String, subtitle: String?, avatarUrl: String?, seed: String, theme: EMKitTheme) {
-        avatarView.configure(name: title, seed: seed, avatarUrl: avatarUrl, cornerRadius: 11, fontSize: 15)
+        avatarView.configure(name: title, seed: seed, avatarUrl: avatarUrl, cornerRadius: theme.avatarCornerRadius, fontSize: 15)
         nameLabel.text = title
         nameLabel.textColor = theme.incomingTextColor
         subLabel.text = subtitle
@@ -910,7 +910,7 @@ private final class ContactRequestCell: UITableViewCell {
 
     func configure(with req: ContactRequest, theme: EMKitTheme) {
         let name = req.nickname ?? req.userId
-        avatarView.configure(name: name, seed: req.userId, avatarUrl: req.avatarUrl, cornerRadius: 12, fontSize: 16)
+        avatarView.configure(name: name, seed: req.userId, avatarUrl: req.avatarUrl, cornerRadius: theme.avatarCornerRadius, fontSize: 16)
         nameLabel.text = name
         nameLabel.textColor = theme.incomingTextColor
         reasonLabel.text = (req.reason?.isEmpty == false) ? req.reason : "请求添加你为好友"
@@ -1056,7 +1056,7 @@ public final class UserProfilePageViewController: UIViewController {
             name: user.nickname ?? user.userId,
             seed: user.userId,
             avatarUrl: user.avatarUrl,
-            cornerRadius: 20,
+            cornerRadius: kit.theme.avatarCornerRadius,
             fontSize: 26
         )
         avatar.translatesAutoresizingMaskIntoConstraints = false

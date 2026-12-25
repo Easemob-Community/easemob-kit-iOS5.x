@@ -2,20 +2,33 @@ import UIKit
 
 // MARK: - 1. 内置消息引用插件（builtin.quote）
 
+/// 引用块在消息气泡中的渲染位置
+public enum EMQuotePlacement: String, Sendable, Equatable {
+    /// 渲染在气泡上方 `SlotIds.messageBubbleTop`（默认，保持一期/二期既有视觉）
+    case top
+    /// 渲染在气泡下方 `SlotIds.messageBubbleBottom`
+    case bottom
+}
+
 /// 内置引用插件：
 /// - 长按消息菜单注入「引用」动作
 /// - 输入栏上方 `composer.top` 展示引用预览条（可点击关闭）
 /// - `beforeSendMiddleware` 自动写入 `ext["msgQuote"]` 与 `message.quote` 并清空引用态
-/// - 气泡上方 `message.bubbleTop` 渲染引用块，点击发出 `Intents.messageQuoteTap` 滚动高亮原消息
+/// - 按 `placement` 配置挂载到 `message.bubbleTop` 或 `message.bubbleBottom` 渲染引用块，点击发出 `Intents.messageQuoteTap` 滚动高亮原消息
 @MainActor
 public final class BuiltinQuotePlugin: EmPlugin {
     public let id = BuiltinPluginIds.quote
     public let version = EMKitVersion.current
 
+    /// 引用块渲染位置（默认 `.top`，支持 `.bottom`）
+    public let placement: EMQuotePlacement
+
     /// 按会话隔离的待引用消息表：conversationId → QuoteRef
     public private(set) var pendingQuotes: [String: QuoteRef] = [:]
 
-    public init() {}
+    public init(placement: EMQuotePlacement = .top) {
+        self.placement = placement
+    }
 
     /// 供业务或单元测试设置待引用消息
     public func setPendingQuote(_ quote: QuoteRef?, for conversationId: String) {
@@ -92,8 +105,9 @@ public final class BuiltinQuotePlugin: EmPlugin {
             return updated
         }
 
-        // 4. 气泡上方 message.bubbleTop 渲染引用块，点击回跳原消息
-        api.registerSlotRenderer(for: SlotIds.messageBubbleTop, priority: 10) { ctx in
+        // 4. 按 placement 配置在 message.bubbleTop 或 message.bubbleBottom 渲染引用块，点击回跳原消息
+        let quoteSlotId = (placement == .top) ? SlotIds.messageBubbleTop : SlotIds.messageBubbleBottom
+        api.registerSlotRenderer(for: quoteSlotId, priority: 10) { ctx in
             guard let message = ctx.message,
                   let quote = message.quote ?? QuoteCodec.decode(fromStringExt: message.ext) else {
                 return nil

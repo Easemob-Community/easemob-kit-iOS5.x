@@ -63,6 +63,8 @@ public final class EMAvatarView: UIView {
     private let imageView = UIImageView()
     private let initialsLabel = UILabel()
     private var currentUrl: String?
+    /// 配置的头像圆角半径（>= 18 或 999 时自动按 min(w, h) / 2 裁成正圆）
+    private var configuredCornerRadius: CGFloat = 10
 
     /// 设计稿四组确定性头像底色
     private static let palette: [UIColor] = [
@@ -106,6 +108,25 @@ public final class EMAvatarView: UIView {
         fatalError("不支持 Storyboard 初始化")
     }
 
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        applyResolvedCornerRadius()
+    }
+
+    /// 根据 configuredCornerRadius 与当前尺寸计算实际圆角：传入 >= 18（如 999）时自动裁成正圆
+    private func applyResolvedCornerRadius() {
+        if configuredCornerRadius >= 18 {
+            let minSide = min(bounds.width, bounds.height)
+            if minSide > 0 {
+                layer.cornerRadius = minSide / 2.0
+            } else {
+                layer.cornerRadius = configuredCornerRadius
+            }
+        } else {
+            layer.cornerRadius = max(0, configuredCornerRadius)
+        }
+    }
+
     /// 配置头像显示（支持圆角半径、首字配色、可选远端图片）
     public func configure(
         name: String,
@@ -115,7 +136,8 @@ public final class EMAvatarView: UIView {
         cornerRadius: CGFloat = 12,
         fontSize: CGFloat = 16
     ) {
-        layer.cornerRadius = cornerRadius
+        configuredCornerRadius = cornerRadius
+        applyResolvedCornerRadius()
         initialsLabel.font = .systemFont(ofSize: fontSize, weight: .semibold)
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         initialsLabel.text = trimmed.isEmpty ? "?" : String(trimmed.prefix(1)).uppercased()

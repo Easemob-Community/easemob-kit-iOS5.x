@@ -15,17 +15,25 @@ public struct KitConfig: @unchecked Sendable {
     public var theme: EMKitTheme
     /// 宿主资料异步提供器（可选）
     public var userInfoProvider: UserInfoProvider?
+    /// 消息长按菜单内置呈现风格（默认 .actionSheet，支持切换 .popover）
+    public var messageMenuStyle: EMMessageMenuStyle
+    /// 可选自定义消息菜单呈现器（非空时优先接管长按菜单呈现）
+    public var messageMenuPresenter: EMMessageMenuPresenter?
 
     public init(
         tokenProvider: @escaping @Sendable (String) async throws -> (token: String, appKey: String),
         plugins: [any EmPlugin] = [],
         theme: EMKitTheme = .default,
-        userInfoProvider: UserInfoProvider? = nil
+        userInfoProvider: UserInfoProvider? = nil,
+        messageMenuStyle: EMMessageMenuStyle = .actionSheet,
+        messageMenuPresenter: EMMessageMenuPresenter? = nil
     ) {
         self.tokenProvider = tokenProvider
         self.plugins = plugins
         self.theme = theme
         self.userInfoProvider = userInfoProvider
+        self.messageMenuStyle = messageMenuStyle
+        self.messageMenuPresenter = messageMenuPresenter
     }
 }
 

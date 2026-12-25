@@ -9,6 +9,8 @@ extension Kit {
     public func setup(config: KitConfig) {
         self.theme = config.theme
         self.userInfoProvider = config.userInfoProvider
+        self.messageMenuStyle = config.messageMenuStyle
+        self.messageMenuPresenter = config.messageMenuPresenter
         SdkBridge.shared.setup(config: config)
         registerDataLayerOps()
 
@@ -36,6 +38,8 @@ extension Kit {
     public func setupStrict(config: KitConfig) throws {
         self.theme = config.theme
         self.userInfoProvider = config.userInfoProvider
+        self.messageMenuStyle = config.messageMenuStyle
+        self.messageMenuPresenter = config.messageMenuPresenter
         SdkBridge.shared.setup(config: config)
         registerDataLayerOps()
 

@@ -73,6 +73,11 @@ public final class EmPluginAPI {
         try kit.registerMessageRenderer(for: key, ownerId: pluginId, replaces: replaces, renderer: renderer)
     }
 
+    /// 注册上下文感知消息渲染器（带冲突检测，支持访问 `EMMessageRenderContext` 与 `defaultView`）
+    public func registerMessageRendererWithContext(for key: String, renderer: @escaping ContextMessageBubbleRenderer) throws {
+        try kit.registerMessageRendererWithContext(for: key, ownerId: pluginId, replaces: replaces, renderer: renderer)
+    }
+
     /// 注册多渲染器插槽（同一 `slotId` 多个插件可有序叠加，互不覆盖）
     public func registerSlotRenderer(
         for slotId: String,

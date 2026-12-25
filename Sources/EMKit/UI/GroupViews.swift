@@ -316,6 +316,9 @@ public final class GroupInfoDetailViewController: UIViewController {
     // 中间功能入口卡片控件
     private let memberCountLabel = UILabel()
 
+    /// 自定义分区插槽容器（挂载 `SlotIds.groupDetailSections`，插在基础信息与底部危险操作之间）
+    private let customSectionsStack = UIStackView()
+
     // 底部危险操作按钮
     private let dangerButton = UIButton(type: .system)
 
@@ -464,6 +467,12 @@ public final class GroupInfoDetailViewController: UIViewController {
         actionsStack.addArrangedSubview(dividerContainer)
         actionsStack.addArrangedSubview(topicRow)
 
+        // 自定义扩展分区插槽容器（SlotIds.groupDetailSections）
+        customSectionsStack.axis = .vertical
+        customSectionsStack.spacing = 14
+        customSectionsStack.isHidden = true
+        customSectionsStack.accessibilityIdentifier = "group_detail_custom_sections"
+
         // 3. 底部独立圆角白卡片：红色「退出群聊 / 解散群聊」按钮
         dangerButton.backgroundColor = kit.theme.surfaceColor
         dangerButton.tintColor = kit.theme.badgeColor
@@ -478,8 +487,30 @@ public final class GroupInfoDetailViewController: UIViewController {
 
         contentStack.addArrangedSubview(headerCard)
         contentStack.addArrangedSubview(actionsCard)
-        contentStack.setCustomSpacing(20, after: actionsCard)
+        contentStack.addArrangedSubview(customSectionsStack)
+        contentStack.setCustomSpacing(20, after: customSectionsStack)
         contentStack.addArrangedSubview(dangerButton)
+        refreshCustomSections()
+    }
+
+    /// 渲染并挂载 `SlotIds.groupDetailSections` 自定义扩展分区
+    public func refreshCustomSections() {
+        customSectionsStack.arrangedSubviews.forEach {
+            customSectionsStack.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+        let ctx = SlotRenderContext(
+            conversationId: groupId,
+            conversationType: .group,
+            message: nil,
+            viewController: self,
+            kit: kit
+        )
+        let views = kit.renderSlotViews(for: SlotIds.groupDetailSections, context: ctx)
+        for v in views {
+            customSectionsStack.addArrangedSubview(v)
+        }
+        customSectionsStack.isHidden = views.isEmpty
     }
 
     /// 创建统一样式的纯白圆角卡片容器
@@ -577,7 +608,7 @@ public final class GroupInfoDetailViewController: UIViewController {
             seed: groupId,
             avatarUrl: nil,
             isGroup: true,
-            cornerRadius: 14,
+            cornerRadius: kit.theme.avatarCornerRadius,
             fontSize: 20
         )
         groupNameLabel.text = displayTitle

@@ -1,5 +1,5 @@
 // 由 tools/catalog/gen.mjs 根据 spec/catalog.json 生成，请勿手工修改。
-// catalog version 0.2.0
+// catalog version 0.3.0
 
 import Foundation
 
@@ -2068,6 +2068,19 @@ public struct GroupDetailThreadsTapPayload: Sendable, Equatable {
     }
 }
 
+/// messageAvatar.longPress 的载荷
+public struct MessageAvatarLongPressPayload: Sendable, Equatable {
+    public var conversationId: String
+    public var conversationType: ConversationType
+    public var userId: String
+
+    public init(conversationId: String, conversationType: ConversationType, userId: String) {
+        self.conversationId = conversationId
+        self.conversationType = conversationType
+        self.userId = userId
+    }
+}
+
 /// flow.completed 的载荷
 public struct FlowCompletedPayload: Sendable, Equatable {
     public var flow: String
@@ -2344,6 +2357,7 @@ public enum Intents {
     public static let messageThreadTap = Intent<MessageThreadTapPayload>("message.threadTap")
     public static let chatPinnedBannerTap = Intent<ChatPinnedBannerTapPayload>("chat.pinnedBannerTap")
     public static let groupDetailThreadsTap = Intent<GroupDetailThreadsTapPayload>("groupDetail.threadsTap")
+    public static let messageAvatarLongPress = Intent<MessageAvatarLongPressPayload>("messageAvatar.longPress")
 }
 
 public enum PageIds {
@@ -2465,6 +2479,16 @@ public enum SlotIds {
     public static let conversationItemTrailing = "conversation.itemTrailing"
     /// 聊天页顶部横幅
     public static let chatBanner = "chat.banner"
+    /// 聊天页底层背景（如斜向防伪水印、自定义聊天壁纸）
+    public static let chatBackground = "chat.background"
+    /// 聊天页导航栏标题区（如圆形头像、在线状态绿点与副标题）
+    public static let chatHeaderTitle = "chat.headerTitle"
+    /// 消息气泡外侧/左侧状态位（如已读单双勾、群已读人数圆圈）
+    public static let messageBubbleLeadingStatus = "message.bubbleLeadingStatus"
+    /// 群详情/会话详情页可扩展自定义分区
+    public static let groupDetailSections = "group.detailSections"
+    /// 会话列表、聊天区未选态或搜索无结果的统一空态插槽
+    public static let listEmptyState = "list.emptyState"
 }
 
 public enum ActionListIds {

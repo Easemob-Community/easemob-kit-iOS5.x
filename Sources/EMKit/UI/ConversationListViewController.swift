@@ -15,6 +15,10 @@ final class ConversationCell: UITableViewCell {
     private let muteIcon = UIImageView()
     private let badgeLabel = UILabel()
     private let separatorLine = UIView()
+    /// 未读角标位于行尾时的约束组（默认）
+    private var trailingBadgeConstraints: [NSLayoutConstraint] = []
+    /// 未读角标叠加在头像右上角时的约束组（`theme.unreadBadgeOnAvatar == true`）
+    private var avatarBadgeConstraints: [NSLayoutConstraint] = []
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -94,12 +98,9 @@ final class ConversationCell: UITableViewCell {
             previewLabel.trailingAnchor.constraint(lessThanOrEqualTo: muteIcon.leadingAnchor, constant: -6),
 
             muteIcon.centerYAnchor.constraint(equalTo: previewLabel.centerYAnchor),
-            muteIcon.trailingAnchor.constraint(equalTo: badgeLabel.leadingAnchor, constant: -6),
             muteIcon.widthAnchor.constraint(equalToConstant: 13),
             muteIcon.heightAnchor.constraint(equalToConstant: 13),
 
-            badgeLabel.centerYAnchor.constraint(equalTo: previewLabel.centerYAnchor),
-            badgeLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
             badgeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 19),
             badgeLabel.heightAnchor.constraint(equalToConstant: 19),
 
@@ -108,6 +109,21 @@ final class ConversationCell: UITableViewCell {
             separatorLine.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             separatorLine.heightAnchor.constraint(equalToConstant: 0.5),
         ])
+
+        // 行尾角标布局约束（默认）
+        trailingBadgeConstraints = [
+            badgeLabel.centerYAnchor.constraint(equalTo: previewLabel.centerYAnchor),
+            badgeLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            muteIcon.trailingAnchor.constraint(equalTo: badgeLabel.leadingAnchor, constant: -6),
+        ]
+
+        // 头像右上角角标布局约束（unreadBadgeOnAvatar = true）
+        avatarBadgeConstraints = [
+            badgeLabel.topAnchor.constraint(equalTo: avatarView.topAnchor, constant: -4),
+            badgeLabel.trailingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 4),
+            muteIcon.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+        ]
+        NSLayoutConstraint.activate(trailingBadgeConstraints)
     }
 
     func configure(with conv: Conversation, theme: EMKitTheme) {
@@ -127,7 +143,7 @@ final class ConversationCell: UITableViewCell {
             seed: conv.conversationId,
             avatarUrl: resolvedAvatar,
             isGroup: conv.type == .group,
-            cornerRadius: 13,
+            cornerRadius: theme.avatarCornerRadius,
             fontSize: 17
         )
 
@@ -144,6 +160,19 @@ final class ConversationCell: UITableViewCell {
 
         muteIcon.tintColor = theme.mutedColor
         muteIcon.isHidden = !conv.isMuted
+
+        // 根据主题切换未读角标位置（头像右上角 vs 行尾）
+        NSLayoutConstraint.deactivate(trailingBadgeConstraints)
+        NSLayoutConstraint.deactivate(avatarBadgeConstraints)
+        if theme.unreadBadgeOnAvatar {
+            NSLayoutConstraint.activate(avatarBadgeConstraints)
+            badgeLabel.layer.borderWidth = 1.5
+            badgeLabel.layer.borderColor = theme.surfaceColor.cgColor
+            contentView.bringSubviewToFront(badgeLabel)
+        } else {
+            NSLayoutConstraint.activate(trailingBadgeConstraints)
+            badgeLabel.layer.borderWidth = 0
+        }
 
         badgeLabel.backgroundColor = conv.isMuted ? theme.mutedColor : theme.badgeColor
         if conv.unreadCount > 0 {
@@ -178,6 +207,8 @@ public final class ConversationListViewController: UIViewController {
     private lazy var searchBarView = EMSearchBarView(placeholder: "搜索会话或消息", theme: kit.theme)
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let emptyLabel = UILabel()
+    /// 自定义空态插槽容器（挂载 `SlotIds.listEmptyState`）
+    private let emptyStateContainer = UIView()
     private let refreshControl = UIRefreshControl()
 
     private var allConversations: [Conversation] = []
@@ -244,9 +275,13 @@ public final class ConversationListViewController: UIViewController {
         emptyLabel.numberOfLines = 0
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        emptyStateContainer.isHidden = true
+        emptyStateContainer.translatesAutoresizingMaskIntoConstraints = false
+
         view.addSubview(searchBarView)
         view.addSubview(tableView)
         view.addSubview(emptyLabel)
+        view.addSubview(emptyStateContainer)
 
         NSLayoutConstraint.activate([
             searchBarView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
@@ -262,6 +297,11 @@ public final class ConversationListViewController: UIViewController {
             emptyLabel.centerYAnchor.constraint(equalTo: tableView.centerYAnchor, constant: -30),
             emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 32),
             emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
+
+            emptyStateContainer.topAnchor.constraint(equalTo: tableView.topAnchor),
+            emptyStateContainer.bottomAnchor.constraint(equalTo: tableView.bottomAnchor),
+            emptyStateContainer.leadingAnchor.constraint(equalTo: tableView.leadingAnchor),
+            emptyStateContainer.trailingAnchor.constraint(equalTo: tableView.trailingAnchor),
         ])
 
         // 订阅数据层会话变更
@@ -316,8 +356,43 @@ public final class ConversationListViewController: UIViewController {
                     || (conv.lastMessage?.previewText.lowercased().contains(kw) ?? false)
             }
         }
-        emptyLabel.isHidden = !filteredConversations.isEmpty
+        updateEmptyStateView()
         tableView.reloadData()
+    }
+
+    /// 刷新空态展示：优先挂载 `SlotIds.listEmptyState`，未注册时回退默认 `emptyLabel`
+    private func updateEmptyStateView() {
+        let isEmpty = filteredConversations.isEmpty
+        guard isEmpty else {
+            emptyLabel.isHidden = true
+            emptyStateContainer.isHidden = true
+            emptyStateContainer.subviews.forEach { $0.removeFromSuperview() }
+            return
+        }
+        let ctx = SlotRenderContext(
+            conversationId: "",
+            conversationType: .single,
+            message: nil,
+            viewController: self,
+            kit: kit
+        )
+        let customViews = kit.renderSlotViews(for: SlotIds.listEmptyState, context: ctx)
+        emptyStateContainer.subviews.forEach { $0.removeFromSuperview() }
+        if let firstCustom = customViews.first {
+            emptyLabel.isHidden = true
+            emptyStateContainer.isHidden = false
+            firstCustom.translatesAutoresizingMaskIntoConstraints = false
+            emptyStateContainer.addSubview(firstCustom)
+            NSLayoutConstraint.activate([
+                firstCustom.centerXAnchor.constraint(equalTo: emptyStateContainer.centerXAnchor),
+                firstCustom.centerYAnchor.constraint(equalTo: emptyStateContainer.centerYAnchor),
+                firstCustom.leadingAnchor.constraint(greaterThanOrEqualTo: emptyStateContainer.leadingAnchor, constant: 16),
+                firstCustom.trailingAnchor.constraint(lessThanOrEqualTo: emptyStateContainer.trailingAnchor, constant: -16),
+            ])
+        } else {
+            emptyStateContainer.isHidden = true
+            emptyLabel.isHidden = false
+        }
     }
 
     @objc private func didTapAdd() {

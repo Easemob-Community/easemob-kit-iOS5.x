@@ -773,3 +773,21 @@ Task { @MainActor in
     _ = try? await presencePlugin.subscribe(userIds: ["user_a", "user_b"])
 }
 ```
+
+
+## 最新内置能力与 P0 插件效果实拍（v0.5.0）
+
+### 1. 内置系统灰条（`EMKitNoticePlugin`）与极端文案卡片约束
+> 居中无头像灰底胶囊、点击高亮人名直跳 `UserProfilePageViewController`；超长/短文件卡片强制固定高 `64pt` 且保留 `.pdf` 中间省略；语音 `1"`/`60"` 弹性宽度与未听红点消除。
+
+![内置系统灰条与极端卡片约束](./images/custom/custom_05_notice_and_extreme_cards.png)
+
+### 2. 动态 5×2 分页 Popover、键盘避让与 `KitAction` 原生 `UIView`/`UIImage` 图标
+> 14 项菜单自动分 2 页、底部 `UIPageControl` 与 Reaction 快捷条（最多 6 + `+`），支持列表滚动自动关闭与键盘高度避让。
+
+![动态分页 Popover 与原生视图图标](./images/custom/custom_06_popover_and_view_icons.png)
+
+### 3. 零修改 Kit 源码极速品牌换皮 + P0 插件组合效果（Presence + ReadReceipt + Banner/Watermark）
+> 聊天标题栏在线绿点与副标题、气泡左侧已读人数圈与单双勾、气泡内译文、气泡下引用、反诈横幅与斜向防伪水印。
+
+![零改源码换皮与 P0 插件效果](./images/custom/custom_07_p0_plugins_showcase.png)
